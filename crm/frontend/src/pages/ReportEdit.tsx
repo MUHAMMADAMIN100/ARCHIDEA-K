@@ -719,6 +719,12 @@ export function ReportEdit() {
               onChange={(e) => setUnitsLabel(e.target.value)}
               placeholder="Например: 180 м² по 25 с"
             />
+            {orderId && (
+              <p className="mt-1 text-xs text-navy-600">
+                В ведомости площадь и цена за м² берутся из карточки заказа. Это поле нужно, если в
+                заказе их нет.
+              </p>
+            )}
           </div>
           <div>
             <label className="label">Доп. услуга и стоимость на единицу</label>

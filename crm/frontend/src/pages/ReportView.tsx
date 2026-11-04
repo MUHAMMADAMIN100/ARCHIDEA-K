@@ -28,6 +28,7 @@ import {
   formatDate,
 } from '../lib/labels';
 import { formatDateTz } from '../lib/date';
+import { reportUnits } from '../lib/reportUnits';
 import type { Report } from '../types';
 
 const workerSum = (w: { days: number; rate: number; fine: number; extra: number }) =>
@@ -134,6 +135,9 @@ export function ReportView() {
       refresh: ['/reports', '/finance'],
     });
   };
+
+  // площадь и цена за м² — из карточки заказа, иначе из вписанного текста
+  const units = reportUnits(r);
 
   return (
     <div className="mx-auto max-w-4xl animate-page-in">
@@ -261,7 +265,9 @@ export function ReportView() {
                 ? `${formatDate(r.workDate)}${r.workEndDate ? ` — ${formatDate(r.workEndDate)}` : ''}`
                 : '—',
             ],
-            ['Площадь и стоимость за единицу', r.unitsLabel || '—'],
+              // площадь и цена за единицу — двумя строками, из заказа (см. reportUnits)
+              [units.qtyLabel, units.qty],
+              [units.priceLabel, units.price],
             ['Доп. услуга и стоимость на единицу', r.extraServices || '—'],
             ['Предоставленная скидка', r.discount ? formatPrice(r.discount) : '—'],
             ['Итоговая стоимость', formatPrice(r.totalPrice)],

@@ -604,6 +604,8 @@ export interface Report {
     cleaningType?: CleaningType;
     area?: number | null;
     seats?: number | null;
+    /** цена за м² (за место у мебели) — строка «Цена за м²» в ведомости */
+    pricePerSqm?: number | null;
     scheduledDate?: string | null;
     scheduledEndDate?: string | null;
     /** когда заказ оформлен — в шапке ведомости рядом с датой приёма */
