@@ -418,7 +418,6 @@ export function OrderModal({
   const canReopen = userSeesFinance(user);
   // постоянные предпочтения клиента — вынесены в переменную, чтобы TS не
   // требовал повторного optional chaining внутри вложенного колбэка кнопки
-  const clientPreferences = order?.client?.preferences ?? '';
 
   // для оптимистичного патча доски нужны имена клинеров, а не только id;
   // берём и свежий список, и то, что уже было в заказе (клинер мог быть
@@ -2045,28 +2044,13 @@ export function OrderModal({
                 </div>
               </div>
 
-              {/* Предпочтения клиента (ТЗ 10.2) */}
+              {/*
+                Предпочтения для этого заказа (ТЗ 10.2). Блок «Постоянные
+                предпочтения клиента» из карточки заказа убран (решение
+                владельца): в заказе одно поле — описание именно этого заказа.
+                Постоянные предпочтения остаются на странице клиента.
+              */}
               <div className="space-y-2">
-                {clientPreferences && (
-                  <div className="rounded-xl border border-navy-100 bg-navy-50/60 p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-xs font-medium uppercase tracking-wide text-navy-600">
-                        Постоянные предпочтения клиента
-                      </div>
-                      <button
-                        type="button"
-                        className="text-xs font-medium text-brand-600 hover:underline"
-                        onClick={() => {
-                          markTouched('preferences');
-                          setPreferences(clientPreferences);
-                        }}
-                      >
-                        Скопировать в заказ
-                      </button>
-                    </div>
-                    <p className="mt-1 text-sm text-navy-700">{clientPreferences}</p>
-                  </div>
-                )}
                 <div>
                   <label className="label">Предпочтения / описание для этого заказа</label>
                   <textarea

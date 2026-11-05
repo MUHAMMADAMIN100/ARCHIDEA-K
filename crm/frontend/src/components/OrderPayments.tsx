@@ -5,7 +5,8 @@ import { deleteRecord } from '../api/hooks';
 import { useToast } from './Toast';
 import { useDialog } from './Dialog';
 import { formatPrice } from '../lib/labels';
-import { formatDateTz } from '../lib/date';
+import { formatDateTz, toDateTimeInput, toISODate, todayISO } from '../lib/date';
+import { DatePicker } from './DatePicker';
 import type { OrderPayment, PaymentBank, PaymentMethod } from '../types';
 
 /**
@@ -79,6 +80,12 @@ export function OrderPayments({
   const [amount, setAmount] = useState('');
   const [bankId, setBankId] = useState('');
   const [note, setNote] = useState('');
+  /*
+   * День оплаты (просьба владельца). По умолчанию сегодня; для старого
+   * заказа выбирают нужный день — например октябрь, если заказ октябрьский,
+   * а клиент доплатил в ноябре. Доход в книге встаёт на этот день.
+   */
+  const [payDate, setPayDate] = useState(todayISO);
   const [rows, setRows] = useState<PartRow[]>([newRow('CASH'), newRow('BANK')]);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -120,12 +127,53 @@ export function OrderPayments({
     setAmount('');
     setBankId('');
     setNote('');
+    setPayDate(todayISO());
     setRows([newRow('CASH'), newRow('BANK')]);
+  }
+
+  /*
+   * День по Душанбе + время: сервер читает «ГГГГ-ММ-ДДTЧЧ:ММ» как местное
+   * время, поэтому день не съедет. Время берём текущее (новый взнос) или
+   * прежнее (правка даты) — порядок взносов внутри дня сохраняется.
+   */
+  function withTime(day: string, from: string | Date = new Date()): string {
+    const at = toDateTimeInput(typeof from === 'string' ? from : from.toISOString());
+    return `${day}T${at.slice(11, 16) || '12:00'}`;
+  }
+
+  async function changeDate(p: OrderPayment, day: string) {
+    if (!day || day === toISODate(p.paidAt)) return;
+    if (day > todayISO()) {
+      toast.error('Дата оплаты не может быть позже сегодняшнего дня');
+      return;
+    }
+    setBusyId(p.id);
+    try {
+      const res = await api.patch<{ bookDetached?: boolean }>(
+        `/orders/${orderId}/payments/${p.id}`,
+        { paidAt: withTime(day, p.paidAt) },
+      );
+      const shown = day.split('-').reverse().join('.');
+      if (res.data?.bookDetached) {
+        toast.info(
+          `Дата оплаты — ${shown}. Запись этой оплаты в книге правили вручную, её дату поменяйте в «Финансы → Операции»`,
+        );
+      } else {
+        toast.success(`Дата оплаты — ${shown}`);
+      }
+      onChanged();
+    } catch (e: any) {
+      toast.error(e?.response?.data?.message || 'Не удалось изменить дату оплаты');
+    } finally {
+      setBusyId(null);
+    }
   }
 
   /** Ошибка, из-за которой платёж нельзя провести. null — можно */
   function problem(): string | null {
     if (declared <= 0) return 'Укажите сумму платежа';
+    if (!payDate) return 'Укажите дату оплаты';
+    if (payDate > todayISO()) return 'Дата оплаты не может быть позже сегодняшнего дня';
     if (declared > due)
       return `Переплата: по заказу осталось внести ${formatPrice(due)}`;
     if (mode === 'BANK' && !bankId) return 'Выберите банк';
@@ -174,6 +222,8 @@ export function OrderPayments({
           ? parts.map((p) => ({ ...p, note: note.trim() }))
           : parts,
         expectedTotal: declared,
+        // сегодня — момент внесения ставит сервер; другой день — с текущим временем
+        ...(payDate !== todayISO() ? { paidAt: withTime(payDate) } : {}),
       });
       reset();
       onChanged();
@@ -249,7 +299,19 @@ export function OrderPayments({
                   </span>
                 </div>
                 <div className="truncate text-xs text-navy-500">
-                  {formatDateTz(p.paidAt)}
+                  {/* дата — кнопка: нажал, выбрал день, доход в книге переехал туда же */}
+                  {readOnly ? (
+                    formatDateTz(p.paidAt)
+                  ) : (
+                    <DatePicker
+                      asText
+                      ariaLabel="Изменить дату оплаты"
+                      value={toISODate(p.paidAt)}
+                      maxDate={todayISO()}
+                      disabled={busyId === p.id}
+                      onChange={(day) => changeDate(p, day)}
+                    />
+                  )}
                   {p.createdByName ? ` · ${p.createdByName}` : ''}
                   {p.note ? ` · ${p.note}` : ''}
                 </div>
@@ -339,6 +401,21 @@ export function OrderPayments({
             <p className="mt-1 text-xs text-navy-500">
               Осталось внести {formatPrice(due)}
             </p>
+          </div>
+
+          <div>
+            <label className="label">Дата оплаты</label>
+            <DatePicker
+              value={payDate}
+              onChange={setPayDate}
+              maxDate={todayISO()}
+              ariaLabel="Дата оплаты"
+            />
+            {payDate !== todayISO() && (
+              <p className="mt-1 text-xs text-navy-500" data-testid="payment-date-hint">
+                Доход встанет в книгу на {payDate.split('-').reverse().join('.')}
+              </p>
+            )}
           </div>
 
           {/* Способ оплаты — прямо как в ТЗ: наличные, безналичный, смешанная */}

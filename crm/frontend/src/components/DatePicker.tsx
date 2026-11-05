@@ -55,6 +55,16 @@ interface Props {
   compact?: boolean;
   /** Разрешить сброс даты — крестик очищает значение */
   clearable?: boolean;
+  /**
+   * Вид «текстом»: дата в строке подчёркнута пунктиром и открывает календарь
+   * по клику — для строк списков (дата взноса в карточке заказа), где поле
+   * ввода во всю ширину было бы лишним.
+   */
+  asText?: boolean;
+  /** Подпись для экранного диктора (и для тестов) */
+  ariaLabel?: string;
+  /** Пока идёт сохранение — кнопка не нажимается */
+  disabled?: boolean;
 }
 
 /** Красивый выбор даты (react-day-picker) — единый стиль CRM. */
@@ -66,6 +76,9 @@ export function DatePicker({
   placeholder = 'Выберите дату',
   compact = false,
   clearable = false,
+  asText = false,
+  ariaLabel,
+  disabled = false,
 }: Props) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -144,9 +157,24 @@ export function DatePicker({
   const label = selected ? fmt(selected) : placeholder;
 
   return (
-    <div className="relative min-w-0" ref={ref}>
+    <div className={asText ? 'relative inline-block' : 'relative min-w-0'} ref={ref}>
+      {asText ? (
+        <button
+          type="button"
+          aria-label={ariaLabel}
+          title={ariaLabel}
+          disabled={disabled}
+          onClick={() => setOpen((o) => !o)}
+          className="inline-flex items-center gap-1 rounded text-navy-600 underline decoration-navy-300 decoration-dotted underline-offset-2 transition hover:text-brand-700 hover:decoration-solid disabled:opacity-50"
+        >
+          {label}
+          <Calendar className="h-3 w-3 shrink-0" />
+        </button>
+      ) : (
       <button
         type="button"
+        aria-label={ariaLabel}
+        disabled={disabled}
         onClick={() => setOpen((o) => !o)}
         className={`flex w-full min-w-0 items-center justify-between gap-1.5 rounded-xl border border-navy-200 bg-white transition-colors hover:border-navy-400 focus:border-navy-500 focus:outline-none focus:ring-2 focus:ring-navy-100 ${
           compact ? 'h-9 px-2.5 text-xs' : 'h-11 px-3.5 text-sm'
@@ -178,6 +206,7 @@ export function DatePicker({
           />
         </span>
       </button>
+      )}
 
       {open &&
         createPortal(
@@ -214,10 +243,13 @@ export function DatePicker({
                         : undefined
                 }
                 onSelect={(d) => {
-                  if (d) {
-                    onChange(toISO(d));
-                    setOpen(false);
-                  }
+                  if (d) onChange(toISO(d));
+                  /*
+                   * Клик по уже выбранному дню приходит как «снять выбор»
+                   * (d пустой). Раньше календарь при этом оставался открытым и
+                   * загораживал кнопки формы. Теперь это просто «да, этот день».
+                   */
+                  setOpen(false);
                 }}
               />
             </div>

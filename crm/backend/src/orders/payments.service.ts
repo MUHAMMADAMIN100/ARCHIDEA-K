@@ -11,7 +11,7 @@ import { FinanceService } from '../finance/finance.service';
 import { AuthUser, seesWholeBase } from '../common/decorators/current-user.decorator';
 import { seesFinance } from '../common/permissions';
 import { NOT_DELETED, softDeleteData } from '../common/soft-delete';
-import { parseDate } from '../common/time/dushanbe';
+import { dayKey, parseDate, todayDushanbe } from '../common/time/dushanbe';
 import { CreatePaymentDto, UpdatePaymentDto } from './dto/payment.dto';
 
 /**
@@ -124,6 +124,21 @@ export class PaymentsService {
         'Заказ оплачен и закрыт. Изменить оплату может только руководитель',
       );
     }
+  }
+
+  /**
+   * Оплата не может быть «завтрашней»: деньги, которых ещё нет, в книге
+   * доходов раздули бы кассу. День сравниваем по Душанбе.
+   */
+  private assertNotFuture(paidAt: Date) {
+    if (dayKey(paidAt) > todayDushanbe()) {
+      throw new BadRequestException('Дата оплаты не может быть позже сегодняшнего дня');
+    }
+  }
+
+  /** «15.10.2026» — день по Душанбе для журнала */
+  private day(d: Date): string {
+    return dayKey(d).split('-').reverse().join('.');
   }
 
   /** Список взносов по заказу */
@@ -239,6 +254,7 @@ export class PaymentsService {
     }
 
     const paidAt = dto.paidAt ? (parseDate(dto.paidAt) ?? new Date()) : new Date();
+    this.assertNotFuture(paidAt);
 
     return this.prisma.$transaction(async (tx) => {
       // проверка переплаты — под замком заказа, см. lockOrder
@@ -318,6 +334,16 @@ export class PaymentsService {
 
     const nextAmount = dto.amount ?? before.amount;
     const nextMethod = dto.method ?? before.method;
+    /*
+     * Дату оплаты меняют прямо в строке взноса (просьба владельца): клиент
+     * заказал в октябре, доплатил в ноябре — оплату ставят на нужный день,
+     * и доход в книге встаёт туда же.
+     */
+    const nextPaidAt = dto.paidAt ? parseDate(dto.paidAt) : null;
+    if (dto.paidAt && !nextPaidAt) {
+      throw new BadRequestException('Не удалось разобрать дату оплаты');
+    }
+    if (nextPaidAt) this.assertNotFuture(nextPaidAt);
     const nextBankId =
       dto.bankId === undefined ? before.bankId : dto.bankId || null;
 
@@ -356,24 +382,58 @@ export class PaymentsService {
           method: nextMethod,
           bankId: nextBankId,
           note: dto.note === undefined ? undefined : dto.note?.trim() || null,
-          ...(dto.paidAt ? { paidAt: parseDate(dto.paidAt) ?? undefined } : {}),
+          ...(nextPaidAt ? { paidAt: nextPaidAt } : {}),
         },
         select: paymentSelect,
       })) as PaymentRow;
 
-      await this.finance.recordPaymentIncome(tx, updated, order.clientId, user);
+      /*
+       * Запись в книге следует за взносом — но только та, что к нему
+       * привязана. Если запись когда-то правили руками, привязка снята
+       * (autoKey пуст), и новая запись здесь задвоила бы доход: в книге
+       * стало бы две оплаты на одни деньги. Такую запись не трогаем и
+       * честно говорим об этом — её дату меняют в самой книге.
+       */
+      const linked = await tx.financeEntry.findUnique({
+        where: { autoKey: `payment:${paymentId}` },
+        select: { id: true, source: true },
+      });
+      const dateChanged = dayKey(before.paidAt) !== dayKey(updated.paidAt);
+      if (linked) {
+        await this.finance.recordPaymentIncome(tx, updated, order.clientId, user);
+        // ручную запись со старой привязкой сумма не трогает, а дату — переносим
+        if (dateChanged && linked.source === 'MANUAL') {
+          await tx.financeEntry.update({
+            where: { id: linked.id },
+            data: { date: updated.paidAt },
+          });
+        }
+      }
       const paid = await this.recalc(tx, orderId);
 
+      const parts: string[] = [];
+      if (
+        before.amount !== updated.amount ||
+        before.method !== updated.method ||
+        before.bankId !== updated.bankId
+      ) {
+        parts.push(`${before.amount} → ${updated.amount} сомони, ${this.channelName(updated)}`);
+      }
+      if (dateChanged) {
+        parts.push(`дата оплаты ${this.day(before.paidAt)} → ${this.day(updated.paidAt)}`);
+      }
       await this.audit.log(tx, {
         user,
         entity: 'ORDER',
         entityId: orderId,
         entityTitle: 'Заказ — оплата',
         action: AuditAction.UPDATE,
-        summary: `Платёж изменён: ${before.amount} → ${updated.amount} сомони, ${this.channelName(updated)}`,
+        summary: `Платёж изменён: ${
+          parts.length ? parts.join('; ') : `${updated.amount} сомони, ${this.channelName(updated)}`
+        }`,
       });
 
-      return { payment: updated, paidAmount: paid, total };
+      return { payment: updated, paidAmount: paid, total, bookDetached: !linked };
     }, { timeout: 20000, maxWait: 10000 });
   }
 
