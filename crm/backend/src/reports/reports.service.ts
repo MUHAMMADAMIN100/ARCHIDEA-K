@@ -21,6 +21,7 @@ import {
 } from './report-from-order';
 import { dayKey } from '../common/time/dushanbe';
 import { byWorkDayDesc } from './report-sort';
+import { reportChanges } from './report-audit';
 
 /** Целое неотрицательное число (сомони/дни) из произвольного ввода, с потолком (ниже int32) */
 const int = (v: unknown, def = 0) => {
@@ -500,10 +501,21 @@ export class ReportsService {
         }));
         if (expenses.length)
           await tx.reportExpense.createMany({ data: expenses });
-        return tx.report.findUniqueOrThrow({
+        const updated = await tx.report.findUniqueOrThrow({
           where: { id },
           include: reportInclude,
         });
+        // кто и что поменял руками: дни, ставки, штрафы, расходы, сумму
+        await this.audit.log(tx, {
+          user,
+          entity: 'REPORT',
+          entityId: id,
+          entityTitle: `Ведомость — ${updated.clientName}`,
+          action: AuditAction.UPDATE,
+          summary: 'Ведомость изменена вручную',
+          changes: reportChanges(report, updated),
+        });
+        return updated;
       });
     } catch (e) {
       this.mapPrismaError(e);

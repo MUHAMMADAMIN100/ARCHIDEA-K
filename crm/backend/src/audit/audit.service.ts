@@ -56,7 +56,13 @@ export class AuditService {
     for (const field of keys) {
       const b = this.stringify(field, before?.[field]);
       const a = this.stringify(field, after[field]);
-      if (b === a) continue;
+      /*
+       * Секреты сравниваем ДО маскировки. Обе маски одинаковы — «***», и
+       * смена пароля раньше выглядела как «ничего не изменилось»: в журнал
+       * она не попадала. Сами значения по-прежнему не записываются.
+       */
+      const same = MASKED_FIELDS.has(field) ? before?.[field] === after[field] : b === a;
+      if (same) continue;
       changes.push({ field, label: fieldLabel(field), before: b, after: a });
     }
     return changes;

@@ -36,6 +36,7 @@ import { formatDate, formatPrice, STAGE_LABEL, STAGE_COLOR } from '../lib/labels
 import { monthRange } from '../lib/date';
 import { Period, PeriodFilter, StatCard } from '../components/common';
 import { DetailModal, DetailTable } from '../components/Drilldown';
+import { userCanEditAccount } from '../types';
 import type { Role } from '../types';
 import { formatPhone } from '../lib/contact';
 
@@ -53,6 +54,8 @@ interface UserDetailData {
   canSeeTrash?: boolean;
   noFinance?: boolean;
   canSeeReports?: boolean;
+  /** основатель — его аккаунт меняет только он сам */
+  isOwner?: boolean;
   isActive: boolean;
   createdAt: string;
   stats: {
@@ -233,7 +236,12 @@ export function UserDetail() {
               </Badge>
             </div>
           </div>
-          {viewer?.role === 'DIRECTOR' && (
+          {viewer?.role === 'DIRECTOR' && !userCanEditAccount(viewer, data) && (
+            <p className="max-w-[16rem] self-start text-sm text-navy-600">
+              Аккаунт основателя может менять только сам основатель
+            </p>
+          )}
+          {viewer?.role === 'DIRECTOR' && userCanEditAccount(viewer, data) && (
             <button
               onClick={() => setShowEdit(true)}
               className="press inline-flex items-center gap-1.5 self-start rounded-xl border border-navy-200 px-3 py-2 text-sm font-medium text-navy-700 transition hover:bg-navy-50"

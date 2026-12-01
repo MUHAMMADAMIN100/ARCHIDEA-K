@@ -541,6 +541,24 @@ export const AUDIT_FIELD_LABEL: Record<string, string> = {
   status: 'Статус',
   title: 'Название',
   passwordHash: 'Пароль',
+  // деньги заказа
+  discount: 'Скидка',
+  customExtras: 'Доп. услуги',
+  additionalServices: 'Дополнительные работы',
+  guestCleaners: 'Разовые клинеры',
+  createdAt: 'Дата оформления',
+  // ручная правка ведомости
+  clientName: 'Клиент',
+  workDate: 'Дата работ',
+  workEndDate: 'Дата завершения',
+  unitsLabel: 'Объём и цена',
+  extraServices: 'Доп. услуги',
+  totalPrice: 'Сумма ведомости',
+  arrivedBy: 'Прибыл(а)',
+  brigadierName: 'Бригадир',
+  managerName: 'Ответственный менеджер',
+  workers: 'Работники',
+  expenses: 'Доп. расходы',
 };
 
 export function auditFieldLabel(field: string): string {

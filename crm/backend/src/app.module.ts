@@ -28,6 +28,7 @@ import { FinanceModule } from './finance/finance.module'; // доходы, ра�
 import { ChecklistsModule } from './checklists/checklists.module'; // чек-листы (ТЗ 8)
 import { ProposalsModule } from './proposals/proposals.module'; // КП (ТЗ 9)
 import { RemindersModule } from './reminders/reminders.module'; // напоминания (ТЗ 10.1)
+import { OwnerReportModule } from './owner-report/owner-report.module'; // отчёт основателя в Excel
 import { EventsModule } from './events/events.module';
 import { ChangeBroadcastInterceptor } from './events/change-broadcast.interceptor';
 import { TelegramModule } from './telegram/telegram.module'; // уведомления в Telegram (ТЗ 10.2)
@@ -65,6 +66,7 @@ import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
     ProposalsModule,
     RemindersModule,
     TelegramModule,
+    OwnerReportModule,
     EventsModule,
   ],
   controllers: [AppController],

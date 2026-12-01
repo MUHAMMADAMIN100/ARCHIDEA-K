@@ -180,6 +180,25 @@ export function userSeesFinance(u?: AuthUser | null): boolean {
 }
 
 /**
+ * Отчёт компании в Excel — только основатель. То же правило на сервере:
+ * canExportCompany в common/permissions.ts.
+ */
+export function userCanExportReport(u?: AuthUser | null): boolean {
+  return u?.isOwner === true && userSeesFinance(u);
+}
+
+/**
+ * Аккаунт основателя меняет только он сам. То же правило на сервере:
+ * canEditAccount в common/permissions.ts.
+ */
+export function userCanEditAccount(
+  viewer: AuthUser | null | undefined,
+  target: { id: string; isOwner?: boolean },
+): boolean {
+  return !target.isOwner || viewer?.id === target.id;
+}
+
+/**
  * Ops-менеджер: видит всё как директор, но БЕЗ денег.
  *
  * Отдельная проверка нужна там, где раздел закрыт именно от него, а обычному
@@ -220,6 +239,8 @@ export interface Manager {
   acceptsLeads?: boolean;
   telegramChatId?: string | null;
   telegramEnabled?: boolean;
+  /** основатель компании — его аккаунт меняет только он сам */
+  isOwner?: boolean;
 }
 
 export interface Cleaner {

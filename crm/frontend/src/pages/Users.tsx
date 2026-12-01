@@ -15,7 +15,7 @@ import { useBackgroundSave } from '../lib/save';
 import { useDialog } from '../components/Dialog';
 import { useAuth } from '../auth/AuthContext';
 import { tempId, withRetry } from '../lib/util';
-import { ROLE_TITLE } from '../types';
+import { ROLE_TITLE, userCanEditAccount } from '../types';
 import type { Manager, Role } from '../types';
 
 export function UsersPage() {
@@ -142,24 +142,36 @@ export function UsersPage() {
                   {ROLE_TITLE[u.role]}
                 </Badge>
                 <div className="flex items-center gap-1">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleActive(u.id, !u.isActive);
-                    }}
-                    className={`press text-xs font-semibold ${
-                      u.isActive ? 'text-green-600' : 'text-navy-600'
-                    }`}
-                  >
-                    {u.isActive ? '● Активен' : '○ Отключён'}
-                  </button>
+                  {userCanEditAccount(user, u) ? (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleActive(u.id, !u.isActive);
+                      }}
+                      className={`press text-xs font-semibold ${
+                        u.isActive ? 'text-green-600' : 'text-navy-600'
+                      }`}
+                    >
+                      {u.isActive ? '● Активен' : '○ Отключён'}
+                    </button>
+                  ) : (
+                    // аккаунт основателя отключить может только он сам
+                    <span
+                      title="Аккаунт основателя может менять только сам основатель"
+                      className={`text-xs font-semibold ${
+                        u.isActive ? 'text-green-600' : 'text-navy-600'
+                      }`}
+                    >
+                      {u.isActive ? '● Активен' : '○ Отключён'}
+                    </span>
+                  )}
                   {/*
                     Удалять сотрудников может только владелец (решение
                     владельца). Остальным руководителям остаётся «отключить» —
                     доступ пропадает, история остаётся. Тот же запрет стоит на
                     сервере.
                   */}
-                  {u.id !== user?.id && user?.isOwner && (
+                  {u.id !== user?.id && user?.isOwner && !u.isOwner && (
                     <button
                       onClick={(e) => {
                         e.stopPropagation();

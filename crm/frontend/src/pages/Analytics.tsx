@@ -27,7 +27,8 @@ import {
 } from '../components/charts';
 import { useFetch } from '../api/hooks';
 import { useAuth } from '../auth/AuthContext';
-import { userSeesFinance } from '../types';
+import { userCanExportReport, userSeesFinance } from '../types';
+import { DownloadReport } from '../components/DownloadReport';
 import { Skeleton, PageHeader, ErrorState } from '../components/ui';
 import { StatTile } from '../components/live';
 import {
@@ -263,6 +264,16 @@ export function Analytics({ embedded = false }: { embedded?: boolean } = {}) {
     !!reconciliation &&
     (reconciliation.ordersWithoutPrice > 0 || reconciliation.paidWithoutCloseDate > 0);
 
+  // у остальных сотрудников разметка фильтра остаётся прежней
+  const controls = userCanExportReport(user) ? (
+    <div className="flex flex-wrap items-center gap-2">
+      <DownloadReport period={period} />
+      <PeriodFilter value={period} onChange={setPeriod} />
+    </div>
+  ) : (
+    <PeriodFilter value={period} onChange={setPeriod} />
+  );
+
   return (
     <div className="animate-page-in zone-live">
       {embedded ? (
@@ -270,13 +281,13 @@ export function Analytics({ embedded = false }: { embedded?: boolean } = {}) {
           <p className="text-sm text-navy-600">
             {seesAll ? `Аналитика компании · ${rangeLabel}` : `Аналитика по вашим заказам · ${rangeLabel}`}
           </p>
-          <PeriodFilter value={period} onChange={setPeriod} />
+          {controls}
         </div>
       ) : (
         <PageHeader
           title="Аналитика и отчёты"
           subtitle={seesAll ? `Аналитика компании · ${rangeLabel}` : `Аналитика по вашим заказам · ${rangeLabel}`}
-          action={<PeriodFilter value={period} onChange={setPeriod} />}
+          action={controls}
         />
       )}
 

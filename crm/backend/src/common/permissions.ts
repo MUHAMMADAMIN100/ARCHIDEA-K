@@ -213,3 +213,28 @@ export function seesReports(user: AuthUser | null | undefined): boolean {
 export function managesOps(user: AuthUser | null | undefined): boolean {
   return can(user, 'ops:manage');
 }
+
+/**
+ * Полный отчёт компании в Excel — только основатель (решение владельца).
+ *
+ * Роль здесь ничего не решает: руководителей несколько, а файл содержит все
+ * деньги, клиентов и действия сотрудников сразу. Право именное — флаг isOwner,
+ * который через сайт не выдаётся. Запрет на финансы тоже учитывается: в
+ * отчёте одни деньги.
+ */
+export function canExportCompany(user: AuthUser | null | undefined): boolean {
+  return user?.isOwner === true && seesFinance(user);
+}
+
+/**
+ * Аккаунт основателя меняет только сам основатель (решение владельца).
+ *
+ * Иначе именное право обходится: другой руководитель ставит основателю новый
+ * пароль, входит под ним и скачивает отчёт.
+ */
+export function canEditAccount(
+  actor: { id: string } | null | undefined,
+  target: { id: string; isOwner: boolean },
+): boolean {
+  return !target.isOwner || actor?.id === target.id;
+}

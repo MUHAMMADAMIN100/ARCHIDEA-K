@@ -29,13 +29,13 @@ import {
   startOfYear,
 } from '../common/time/dushanbe';
 
-const TYPE_LABEL: Record<string, string> = {
+export const TYPE_LABEL: Record<string, string> = {
   MAINTENANCE: 'Поддерживающая (архив)',
   GENERAL: 'Генеральная',
   POST_RENOVATION: 'После ремонта',
   FURNITURE: 'Мягкая мебель',
 };
-const SOURCE_LABEL: Record<string, string> = {
+export const SOURCE_LABEL: Record<string, string> = {
   SITE: 'Сайт',
   INSTAGRAM: 'Instagram',
   WHATSAPP: 'WhatsApp',
@@ -60,7 +60,7 @@ export type AnalyticsPeriod =
  * Ноль здесь означает, что сумму так и не проставили: такие заказы считаем
  * отдельно и показываем в сверке, а не растворяем в выручке молча.
  */
-function priceOf(o: { finalPrice: number | null; estimatedPrice: number }) {
+export function priceOf(o: { finalPrice: number | null; estimatedPrice: number }) {
   return o.finalPrice ?? o.estimatedPrice ?? 0;
 }
 

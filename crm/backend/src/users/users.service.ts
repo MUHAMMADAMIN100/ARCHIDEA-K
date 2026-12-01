@@ -13,6 +13,7 @@ import {
   seesAll,
 } from '../common/decorators/current-user.decorator';
 import { NOT_DELETED, softDeleteData } from '../common/soft-delete';
+import { canEditAccount } from '../common/permissions';
 import { momentRange } from '../common/time/dushanbe';
 import { CreateUserDto } from './dto/create-user.dto';
 
@@ -347,6 +348,20 @@ export class UsersService {
     };
   }
 
+  /**
+   * Аккаунт основателя — логин, пароль, роль, доступы, отключение — меняет
+   * только он сам. Проверка на сервере: кнопку можно спрятать, а прямой
+   * запрос — нет.
+   */
+  private assertCanEditAccount(
+    actor: AuthUser | undefined,
+    target: { id: string; isOwner: boolean },
+  ): void {
+    if (!canEditAccount(actor, target)) {
+      throw new ForbiddenException('Аккаунт основателя может менять только сам основатель');
+    }
+  }
+
   /** Полное редактирование сотрудника руководителем. */
   async update(
     id: string,
@@ -375,6 +390,7 @@ export class UsersService {
       where: { id, ...NOT_DELETED },
     });
     if (!exists) throw new NotFoundException('Сотрудник не найден');
+    this.assertCanEditAccount(actor, exists);
 
     const data: any = {};
     if (dto.fullName !== undefined) data.fullName = dto.fullName;
@@ -470,6 +486,7 @@ export class UsersService {
       where: { id, ...NOT_DELETED },
     });
     if (!user) throw new NotFoundException('Пользователь не найден');
+    this.assertCanEditAccount(actor, user);
     const after = await this.prisma.user.update({
       where: { id },
       data: { isActive },
@@ -512,6 +529,7 @@ export class UsersService {
       where: { id, ...NOT_DELETED },
     });
     if (!user) throw new NotFoundException('Сотрудник не найден');
+    this.assertCanEditAccount(requester, user);
 
     // Задача каскадом привязана к основному исполнителю и к постановщику.
     // С мульти-исполнителями это опасно: удаление одного сотрудника снесло бы

@@ -14,6 +14,7 @@ import {
   seesWholeBase,
 } from '../common/decorators/current-user.decorator';
 import { momentRange } from '../common/time/dushanbe';
+import { deletedClientSummary } from '../orders/order-audit';
 import { NOT_DELETED, softDeleteData } from '../common/soft-delete';
 import { resolveManager } from '../common/resolve-manager';
 import { normalizePhone as canonicalPhone } from '../common/validation/contact';
@@ -503,7 +504,7 @@ export class ClientsService {
         entityId: id,
         entityTitle: client.fullName,
         action: AuditAction.DELETE,
-        summary: `Перенесён в корзину вместе с заказами (${client.orders.length})`,
+        summary: deletedClientSummary(client.orders),
       });
     });
 

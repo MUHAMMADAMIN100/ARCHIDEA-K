@@ -27,6 +27,7 @@ import {
 } from '../common/decorators/current-user.decorator';
 import { seesFinance } from '../common/permissions';
 import { guestsOf } from '../common/order-guests';
+import { deletedOrderSummary, orderMoneyChanges } from './order-audit';
 import { NOT_DELETED, softDeleteData } from '../common/soft-delete';
 import { resolveManager } from '../common/resolve-manager';
 import {
@@ -865,6 +866,8 @@ export class OrdersService {
         entityTitle: this.titleOf(created),
         action: AuditAction.CREATE,
         summary: `Создан заказ на ${finalPrice || estimatedPrice} сомони`,
+        // скидка, допуслуги и разовые клинеры, вписанные сразу при оформлении
+        changes: orderMoneyChanges(null, created),
       });
 
       // команда выбрана при оформлении — выезд появляется в «Сменах» сразу
@@ -1348,24 +1351,28 @@ export class OrdersService {
         entityId: updated.id,
         entityTitle: this.titleOf(updated),
         action: AuditAction.UPDATE,
-        changes: this.audit.diff(before as any, updated as any, [
-          'cleaningType',
-          'serviceKey',
-          'dirtLevel',
-          'area',
-          'seats',
-          'address',
-          'estimatedPrice',
-          'pricePerSqm',
-          'finalPrice',
-          'isManualPrice',
-          'preferences',
-          'comment',
-          'managerId',
-          'scheduledDate',
-          'scheduledEndDate',
-          'inspectionDate',
-        ]),
+        changes: [
+          ...this.audit.diff(before as any, updated as any, [
+            'cleaningType',
+            'serviceKey',
+            'dirtLevel',
+            'area',
+            'seats',
+            'address',
+            'estimatedPrice',
+            'pricePerSqm',
+            'finalPrice',
+            'isManualPrice',
+            'preferences',
+            'comment',
+            'managerId',
+            'scheduledDate',
+            'scheduledEndDate',
+            'inspectionDate',
+          ]),
+          // скидка, допуслуги, разовые клинеры и дата оформления
+          ...orderMoneyChanges(before, updated),
+        ],
       });
 
       return updated;
@@ -1925,7 +1932,7 @@ export class OrdersService {
         entityId: id,
         entityTitle: this.titleOf(order),
         action: AuditAction.DELETE,
-        summary: reason ? `Перенесён в корзину: ${reason}` : 'Перенесён в корзину',
+        summary: deletedOrderSummary(order, reason),
       });
     });
 
