@@ -24,6 +24,7 @@ import {
   UpdateExtraDto,
   UpdateTariffDto,
 } from './dto/tariff.dto';
+import { Section } from '../common/decorators/section.decorator';
 
 /**
  * Управление услугами (ТЗ 1.1).
@@ -43,6 +44,7 @@ export class TariffsController {
 
   /** Полный список для раздела «Услуги», включая скрытые */
   @UseGuards(JwtAuthGuard)
+  @Section('services')
   @Get('manage')
   getAllForAdmin(@CurrentUser() user: AuthUser) {
     this.assertCanManage(user);
@@ -58,6 +60,7 @@ export class TariffsController {
   // ─────────────────── Услуги ───────────────────
 
   @UseGuards(JwtAuthGuard)
+  @Section('services')
   @Post('tariff')
   createTariff(@CurrentUser() user: AuthUser, @Body() dto: CreateTariffDto) {
     this.assertCanManage(user);
@@ -65,6 +68,7 @@ export class TariffsController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Section('services')
   @Patch('tariff/:key')
   updateTariff(
     @CurrentUser() user: AuthUser,
@@ -76,6 +80,7 @@ export class TariffsController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Section('services')
   @Delete('tariff/:key')
   removeTariff(
     @CurrentUser() user: AuthUser,
@@ -89,6 +94,7 @@ export class TariffsController {
   // ───────────────── Доп. услуги ─────────────────
 
   @UseGuards(JwtAuthGuard)
+  @Section('services')
   @Post('extra')
   createExtra(@CurrentUser() user: AuthUser, @Body() dto: CreateExtraDto) {
     this.assertCanManage(user);
@@ -96,6 +102,7 @@ export class TariffsController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Section('services')
   @Patch('extra/:key')
   updateExtra(
     @CurrentUser() user: AuthUser,
@@ -107,6 +114,7 @@ export class TariffsController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Section('services')
   @Delete('extra/:key')
   removeExtra(
     @CurrentUser() user: AuthUser,
@@ -119,6 +127,7 @@ export class TariffsController {
 
   /** История изменений услуги (ТЗ 2) */
   @UseGuards(JwtAuthGuard)
+  @Section(['services', 'history'])
   @Get(':key/history')
   history(@CurrentUser() user: AuthUser, @Param('key') key: string) {
     this.assertCanManage(user);

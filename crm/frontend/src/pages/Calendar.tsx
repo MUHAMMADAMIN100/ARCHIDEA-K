@@ -36,6 +36,7 @@ import {
 import { tempId, nowISO } from '../lib/util';
 import { useAuth } from '../auth/AuthContext';
 import { formatPhone } from '../lib/contact';
+import { canEdit } from '../types';
 import type {
   Callback,
   FunnelStage,
@@ -454,9 +455,21 @@ export function Calendar() {
   });
   // в модалке храним ТОЛЬКО id — саму задачу берём из свежих данных,
   // иначе статусы, изменённые внутри модалки, не были бы видны
-  const [modal, setModal] = useState<
+  const [modal, setModalRaw] = useState<
     { mode: 'create'; date: string | null } | { mode: 'edit'; id: string } | null
   >(null);
+  /*
+   * Задачи в календаре ставит и меняет тот, у кого «Задачи» на «Работает».
+   * С «Смотрит» (или без задач) календарь только показывает: окно задачи не
+   * открывается, перетаскивать нечего.
+   */
+  const tasksEditable = canEdit(user, 'tasks');
+  const setModal = (
+    next: { mode: 'create'; date: string | null } | { mode: 'edit'; id: string } | null,
+  ) => {
+    if (next && !tasksEditable) return;
+    setModalRaw(next);
+  };
 
   const todayKey = dayKey(new Date());
 
@@ -745,13 +758,15 @@ export function Calendar() {
       <PageHeader
         title="Календарь"
         action={
-          <button
-            onClick={() => setModal({ mode: 'create', date: todayKey })}
-            className="btn-primary"
-          >
-            <Plus className="h-4 w-4" />
-            Новая задача
-          </button>
+          tasksEditable ? (
+            <button
+              onClick={() => setModal({ mode: 'create', date: todayKey })}
+              className="btn-primary"
+            >
+              <Plus className="h-4 w-4" />
+              Новая задача
+            </button>
+          ) : undefined
         }
       />
 
@@ -992,14 +1007,16 @@ export function Calendar() {
                       </span>
                       {WEEKDAYS[(d.getDay() + 6) % 7]}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setModal({ mode: 'create', date: key })}
-                      className="press inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1 text-[11px] font-medium text-navy-600"
-                    >
-                      <Plus className="h-3 w-3" />
-                      задача
-                    </button>
+                    {tasksEditable && (
+                      <button
+                        type="button"
+                        onClick={() => setModal({ mode: 'create', date: key })}
+                        className="press inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1 text-[11px] font-medium text-navy-600"
+                      >
+                        <Plus className="h-3 w-3" />
+                        задача
+                      </button>
+                    )}
                   </div>
                   {orders.length === 0 &&
                   tasks.length === 0 &&
@@ -1190,7 +1207,7 @@ export function Calendar() {
                           key={t.id}
                           draggableId={t.id}
                           index={index}
-                          isDragDisabled={isTouch || isTemp(t.id)}
+                          isDragDisabled={isTouch || isTemp(t.id) || !tasksEditable}
                         >
                           {(p, snap) => (
                             <div

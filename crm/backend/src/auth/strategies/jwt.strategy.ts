@@ -5,6 +5,7 @@ import { Request } from 'express';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthUser } from '../../common/decorators/current-user.decorator';
 import { JWT_SECRET } from '../jwt-secret';
+import { toAuthUser } from '../auth-user';
 
 /** Достаём JWT сначала из httpOnly-cookie, затем из заголовка Authorization */
 function cookieExtractor(req: Request): string | null {
@@ -38,18 +39,6 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if ((payload.ep ?? -1) !== user.sessionEpoch) {
       throw new UnauthorizedException('Сессия устарела, войдите заново');
     }
-    return {
-      id: user.id,
-      login: user.login,
-      role: user.role,
-      fullName: user.fullName,
-      canManageOps: user.canManageOps,
-      canManageTasks: user.canManageTasks,
-      canSeeTrash: user.canSeeTrash,
-      noFinance: user.noFinance,
-      // персональный доступ к ведомостям — сильнее запрета на финансы
-      canSeeReports: user.canSeeReports,
-      isOwner: user.isOwner,
-    };
+    return toAuthUser(user);
   }
 }

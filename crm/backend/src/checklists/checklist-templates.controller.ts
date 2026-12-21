@@ -20,13 +20,16 @@ import {
   AuthUser,
   CurrentUser,
 } from '../common/decorators/current-user.decorator';
+import { Section } from '../common/decorators/section.decorator';
 
 /** Шаблоны чек-листов контроля качества (ТЗ 8) */
 @UseGuards(JwtAuthGuard)
+@Section('checklists')
 @Controller('checklist-templates')
 export class ChecklistTemplatesController {
   constructor(private service: ChecklistsService) {}
 
+  @Section(['checklists', 'funnel'])
   @Get()
   list(
     @Query('cleaningType') cleaningType?: CleaningType,

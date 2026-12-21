@@ -94,7 +94,8 @@ export function removedChecks(facts: Facts): Finding[] {
     if (a.entity !== 'USER') continue;
     const changed = a.changes.filter(
       (c) =>
-        ACCESS_FIELDS.includes(c.field) &&
+        // доступы со страницы «Роли и доступы» пишутся как access.<раздел>
+        (ACCESS_FIELDS.includes(c.field) || c.field.startsWith('access.')) &&
         // свой пароль меняют все, подозрителен только чужой
         !(c.field === 'passwordHash' && a.actorId === a.entityId),
     );

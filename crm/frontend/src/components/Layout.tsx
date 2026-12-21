@@ -28,47 +28,43 @@ import {
   FileSignature,
   BellRing,
   MoreHorizontal,
+  KeyRound,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { NotificationsBell } from './NotificationsBell';
 import { StuckSentinel, useStuck } from './ScrollArea';
-import {
-  ROLE_TITLE,
-  userSeesReports,
-  userFinanceBanned,
-  userSeesFinance,
-  userSeesTrash,
-} from '../types';
-import type { Role } from '../types';
+import { ROLE_TITLE, canView, canViewAny, userManagesAccess } from '../types';
+import type { AuthUser, SectionKey } from '../types';
 
 interface NavItem {
   to: string;
   label: string;
   icon: typeof LayoutDashboard;
-  roles?: Role[]; // если не указано — доступно всем сотрудникам
-  trash?: boolean; // корзина — руководитель с личным правом
-  finance?: boolean; // деньги компании — скрыто по галочке «без доступа к финансам»
+  /** Раздел на странице «Роли и доступы»: пункт виден, если он открыт */
+  section?: SectionKey;
   /*
-   * Раздел с деньгами, который менеджеру по работе нужен (платёжные
-   * ведомости): он остаётся у всех, кроме сотрудника с личной галочкой
-   * «без доступа к финансам».
+   * Страница «Финансы» — вкладки «Аналитика», «Операции» и «Премии». Если
+   * открыты деньги или премии, пункт называется «Финансы»; если только
+   * аналитика — «Аналитика» (analyticsOnly).
    */
-  moneyBan?: boolean;
-  /*
-   * Пункт «Аналитика» для тех, кому деньги закрыты: та же страница
-   * «Финансы», но без книги и премий, поэтому и называется по-другому.
-   */
+  finance?: boolean;
   analyticsOnly?: boolean;
+  /** «Роли и доступы» — только основатель */
+  ownerOnly?: boolean;
+}
+
+/** Открыты ли деньги или премии — тогда пункт меню называется «Финансы» */
+function seesMoneyTabs(u: AuthUser | null): boolean {
+  return canViewAny(u, ['finance', 'bonuses']);
 }
 
 /**
  * Разделов стало пятнадцать — плоским списком в них уже не сориентироваться,
  * поэтому меню сгруппировано по смыслу работы.
  *
- * Правило доступа простое: сотрудник работает во всех разделах, кроме денег
- * компании и управления доступами. Закрыты ровно четыре пункта — «Доходы и
- * расходы», «Сотрудники», «Безопасность» и «Корзина»; всё остальное открыто.
- * Внутри общих разделов суммы (ставки, выплаты, выручка) прячет бэкенд.
+ * Какие пункты видны, решает доступ сотрудника: основатель открывает и
+ * закрывает разделы на странице «Роли и доступы». Меню лишь прячет закрытое —
+ * сам запрет стоит на сервере.
  */
 interface NavGroup {
   title: string;
@@ -80,26 +76,26 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'Работа',
     items: [
       // воронка стоит первой и живёт на корне: это стартовый экран CRM
-      { to: '/', label: 'Воронка', icon: Filter },
-      { to: '/dashboard', label: 'Дашборд', icon: LayoutDashboard },
-      { to: '/clients', label: 'Клиенты', icon: Users },
-      { to: '/tasks', label: 'Задачи', icon: CheckSquare },
-      { to: '/calendar', label: 'Календарь', icon: CalendarRange },
+      { to: '/', label: 'Воронка', icon: Filter, section: 'funnel' },
+      { to: '/dashboard', label: 'Дашборд', icon: LayoutDashboard, section: 'dashboard' },
+      { to: '/clients', label: 'Клиенты', icon: Users, section: 'clients' },
+      { to: '/tasks', label: 'Задачи', icon: CheckSquare, section: 'tasks' },
+      { to: '/calendar', label: 'Календарь', icon: CalendarRange, section: 'calendar' },
     ],
   },
   {
     title: 'Операции',
     items: [
-      { to: '/team', label: 'Команда', icon: UsersRound },
-      { to: '/shifts', label: 'Смены и выезды', icon: Wallet },
-      { to: '/checklists', label: 'Чек-листы', icon: ListChecks },
+      { to: '/team', label: 'Команда', icon: UsersRound, section: 'team' },
+      { to: '/shifts', label: 'Смены и выезды', icon: Wallet, section: 'shifts' },
+      { to: '/checklists', label: 'Чек-листы', icon: ListChecks, section: 'checklists' },
     ],
   },
   {
     title: 'Продажи',
     items: [
-      { to: '/offers', label: 'Коммерческие предложения', icon: FileSignature },
-      { to: '/reminders', label: 'Напоминания', icon: BellRing },
+      { to: '/offers', label: 'Коммерческие предложения', icon: FileSignature, section: 'proposals' },
+      { to: '/reminders', label: 'Напоминания', icon: BellRing, section: 'reminders' },
     ],
   },
   {
@@ -109,17 +105,18 @@ const NAV_GROUPS: NavGroup[] = [
       // Аналитика · Операции · Премии; без денег — только «Аналитика»
       { to: '/finance', label: 'Финансы', icon: Coins, finance: true },
       { to: '/finance', label: 'Аналитика', icon: BarChart3, analyticsOnly: true },
-      { to: '/reports', label: 'Ведомости', icon: FileText, moneyBan: true },
+      { to: '/reports', label: 'Ведомости', icon: FileText, section: 'reports' },
     ],
   },
   {
     title: 'Управление',
     items: [
-      { to: '/tariffs', label: 'Услуги и цены', icon: Tags },
-      { to: '/users', label: 'Сотрудники', icon: UserCog, roles: ['DIRECTOR'] },
-      { to: '/history', label: 'История изменений', icon: History },
-      { to: '/trash', label: 'Корзина', icon: Trash2, trash: true },
-      { to: '/security', label: 'Безопасность', icon: ShieldCheck, roles: ['DIRECTOR'] },
+      { to: '/access', label: 'Роли и доступы', icon: KeyRound, ownerOnly: true },
+      { to: '/tariffs', label: 'Услуги и цены', icon: Tags, section: 'services' },
+      { to: '/users', label: 'Сотрудники', icon: UserCog, section: 'users' },
+      { to: '/history', label: 'История изменений', icon: History, section: 'history' },
+      { to: '/trash', label: 'Корзина', icon: Trash2, section: 'trash' },
+      { to: '/security', label: 'Безопасность', icon: ShieldCheck, section: 'security' },
     ],
   },
 ];
@@ -134,16 +131,19 @@ const NAV_GROUPS: NavGroup[] = [
  */
 const DIRECTOR_NAV: NavItem[] = [
   // воронка первой и на корне — с неё открывается CRM у всех ролей
-  { to: '/', label: 'Воронка', icon: Filter },
-  { to: '/dashboard', label: 'Дашборд', icon: LayoutDashboard },
+  { to: '/', label: 'Воронка', icon: Filter, section: 'funnel' },
+  { to: '/dashboard', label: 'Дашборд', icon: LayoutDashboard, section: 'dashboard' },
   // «Финансы» одним пунктом (решение владельца): аналитика, книга и премии
   // — вкладками внутри. Кому деньги закрыты — тот же пункт как «Аналитика».
   { to: '/finance', label: 'Финансы', icon: Coins, finance: true },
   { to: '/finance', label: 'Аналитика', icon: BarChart3, analyticsOnly: true },
-  { to: '/clients', label: 'Клиенты', icon: Users },
+  { to: '/clients', label: 'Клиенты', icon: Users, section: 'clients' },
   // календарь поднят из «Ещё»: по нему планируют день, а не заглядывают раз в неделю
-  { to: '/calendar', label: 'Календарь', icon: CalendarRange },
-  { to: '/reports', label: 'Ведомости', icon: FileText, moneyBan: true },
+  { to: '/calendar', label: 'Календарь', icon: CalendarRange, section: 'calendar' },
+  { to: '/reports', label: 'Ведомости', icon: FileText, section: 'reports' },
+  // основатель раздаёт доступы сам (решение владельца) — пункт на виду,
+  // а не за «Ещё»; остальным он не показывается вовсе
+  { to: '/access', label: 'Роли и доступы', icon: KeyRound, ownerOnly: true },
 ];
 
 /** Что лежит за пунктом «Ещё» — две группы с неклика­бельными заголовками */
@@ -151,22 +151,22 @@ const MORE_GROUPS: NavGroup[] = [
   {
     title: 'Операции',
     items: [
-      { to: '/tasks', label: 'Задачи', icon: CheckSquare },
-      { to: '/team', label: 'Команда', icon: UsersRound },
-      { to: '/shifts', label: 'Смены и выезды', icon: Wallet },
-      { to: '/checklists', label: 'Чек-листы', icon: ListChecks },
-      { to: '/offers', label: 'Коммерческие предложения', icon: FileSignature },
-      { to: '/reminders', label: 'Напоминания', icon: BellRing },
+      { to: '/tasks', label: 'Задачи', icon: CheckSquare, section: 'tasks' },
+      { to: '/team', label: 'Команда', icon: UsersRound, section: 'team' },
+      { to: '/shifts', label: 'Смены и выезды', icon: Wallet, section: 'shifts' },
+      { to: '/checklists', label: 'Чек-листы', icon: ListChecks, section: 'checklists' },
+      { to: '/offers', label: 'Коммерческие предложения', icon: FileSignature, section: 'proposals' },
+      { to: '/reminders', label: 'Напоминания', icon: BellRing, section: 'reminders' },
     ],
   },
   {
     title: 'Настройки',
     items: [
-      { to: '/tariffs', label: 'Услуги и цены', icon: Tags },
-      { to: '/users', label: 'Сотрудники', icon: UserCog, roles: ['DIRECTOR'] },
-      { to: '/history', label: 'История изменений', icon: History },
-      { to: '/security', label: 'Безопасность', icon: ShieldCheck, roles: ['DIRECTOR'] },
-      { to: '/trash', label: 'Корзина', icon: Trash2, trash: true },
+      { to: '/tariffs', label: 'Услуги и цены', icon: Tags, section: 'services' },
+      { to: '/users', label: 'Сотрудники', icon: UserCog, section: 'users' },
+      { to: '/history', label: 'История изменений', icon: History, section: 'history' },
+      { to: '/security', label: 'Безопасность', icon: ShieldCheck, section: 'security' },
+      { to: '/trash', label: 'Корзина', icon: Trash2, section: 'trash' },
     ],
   },
 ];
@@ -234,14 +234,13 @@ export function Layout() {
   }, [mobileOpen]);
 
   const visible = (i: NavItem) => {
-    if (i.roles && !(user && i.roles.includes(user.role))) return false;
-    if (i.trash && !userSeesTrash(user)) return false;
-    // персональный запрет на финансы сильнее роли: галочка в карточке
-    // сотрудника убирает денежные разделы даже у руководителя
-    if (i.finance && !userSeesFinance(user)) return false;
-    if (i.analyticsOnly && userSeesFinance(user)) return false;
-    // ведомости открываются персональной галочкой поверх запрета на финансы
-    if (i.moneyBan && !userSeesReports(user)) return false;
+    if (!user) return false;
+    if (i.ownerOnly) return userManagesAccess(user);
+    if (i.section && !canView(user, i.section)) return false;
+    // одна страница «Финансы»: с деньгами или премиями — «Финансы»,
+    // только с аналитикой — «Аналитика», без всего этого — пункта нет
+    if (i.finance && !seesMoneyTabs(user)) return false;
+    if (i.analyticsOnly && (seesMoneyTabs(user) || !canView(user, 'analytics'))) return false;
     return true;
   };
   const groups = NAV_GROUPS.map((g) => ({
@@ -289,23 +288,32 @@ export function Layout() {
     ) {
       return; // экономный режим / медленная сеть — прогрев пропускаем
     }
-    const urls = [
-      '/orders/board',
-      '/clients?sort=recent',
-      '/analytics/summary',
-      '/tasks',
-      '/cleaners',
-      '/cleaners/team-tasks',
-      '/brigades',
-      '/reports',
-      '/users/managers',
-      '/reminders/counts',
-      '/tariffs',
+    /*
+     * Греем только открытые разделы: закрытый ответит отказом на каждом
+     * входе и зашумит журнал сервера. Списки разделов — те же, что на
+     * сервере (common/section-groups.ts).
+     */
+    const candidates: [string, SectionKey[] | null][] = [
+      ['/orders/board', ['funnel', 'clients']],
+      [
+        '/clients?sort=recent',
+        ['clients', 'funnel', 'calendar', 'dashboard', 'proposals', 'reminders', 'tasks', 'finance', 'analytics'],
+      ],
+      ['/analytics/summary', ['dashboard', 'analytics']],
+      ['/tasks', ['tasks', 'calendar', 'dashboard']],
+      ['/cleaners', ['team', 'shifts', 'funnel', 'reports', 'finance', 'bonuses', 'clients']],
+      ['/cleaners/team-tasks', ['team']],
+      ['/brigades', ['team', 'shifts', 'reports', 'funnel']],
+      ['/reports', ['reports']],
+      ['/users/managers', null],
+      ['/reminders/counts', ['reminders']],
+      ['/tariffs', null],
+      ['/trash/counts', ['trash']],
+      ['/users', ['users']],
     ];
-    // разделы, закрытые от менеджеров: греть их всем — значит гарантированно
-    // получить 403 на каждом входе и зашумить журнал сервера
-    if (userSeesTrash(user)) urls.push('/trash/counts');
-    if (user.role === 'DIRECTOR') urls.push('/users');
+    const urls = candidates
+      .filter(([, sections]) => !sections || canViewAny(user, sections))
+      .map(([url]) => url);
 
     let i = 0;
     let timer: ReturnType<typeof setTimeout>;

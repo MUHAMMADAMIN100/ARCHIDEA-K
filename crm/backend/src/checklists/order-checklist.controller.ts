@@ -19,16 +19,20 @@ import {
   AuthUser,
   CurrentUser,
 } from '../common/decorators/current-user.decorator';
+import { Section } from '../common/decorators/section.decorator';
+import { ORDER_READERS } from '../common/section-groups';
 
 /**
  * Чек-лист качества конкретного заказа (ТЗ 8). Доступ такой же, как к заказу
  * (`OrdersService.getOne`): менеджер видит только свои заказы, директор/ops — все.
  */
 @UseGuards(JwtAuthGuard)
+@Section('funnel')
 @Controller('orders')
 export class OrderChecklistController {
   constructor(private service: ChecklistsService) {}
 
+  @Section(ORDER_READERS)
   @Get(':id/checklist')
   getOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.getOrderChecklist(user, id);

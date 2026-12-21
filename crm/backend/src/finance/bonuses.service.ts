@@ -8,7 +8,7 @@ import { AuditAction, FinanceCategory, FinanceKind, FinanceSource, Prisma } from
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../common/decorators/current-user.decorator';
-import { can } from '../common/permissions';
+import { canEdit, canView } from '../common/permissions';
 import { NOT_DELETED, softDeleteData } from '../common/soft-delete';
 import { dayUTC, momentRange } from '../common/time/dushanbe';
 import { CreateBonusDto, ListBonusDto, UpdateBonusDto } from './dto/bonus.dto';
@@ -36,14 +36,14 @@ export class BonusesService {
   ) {}
 
   private requireView(user: AuthUser): void {
-    if (!can(user, 'finance:view')) {
+    if (!canView(user, 'bonuses')) {
       throw new ForbiddenException('Нет доступа к премиям');
     }
   }
 
   private requireManage(user: AuthUser): void {
-    if (!can(user, 'finance:manage')) {
-      throw new ForbiddenException('Начислять премии может только руководитель');
+    if (!canEdit(user, 'bonuses')) {
+      throw new ForbiddenException('Раздел «Премии» открыт вам только для просмотра');
     }
   }
 

@@ -39,7 +39,7 @@ import {
 } from '../lib/labels';
 import { formatPhone } from '../lib/contact';
 import { formatDateTz, formatDateTimeTz, rangeOf } from '../lib/date';
-import { userManagesCatalogs, userSeesWholeBase } from '../types';
+import { canEdit, userSeesWholeBase } from '../types';
 import type {
   Client,
   Order,
@@ -193,7 +193,7 @@ type TabKey = 'proposals' | 'templates';
 export function Offers() {
   const { user } = useAuth();
   // = право proposals:templates на бэкенде: шаблоны КП ведут все сотрудники
-  const canManageTemplates = userManagesCatalogs(user);
+  const canManageTemplates = canEdit(user, 'proposals');
   const [tab, setTab] = useState<TabKey>('proposals');
 
   return (
@@ -235,6 +235,8 @@ function ProposalsTab() {
   const dialog = useDialog();
   // КП идут за клиентами: база общая, значит и предложения компании видны всем
   const seesAll = userSeesWholeBase(user);
+  // «Смотрит» — КП видны, но не создаются, не отмечаются и не удаляются
+  const editable = canEdit(user, 'proposals');
 
   const [period, setPeriod] = useState<Period>(rangeOf('all'));
   const [status, setStatus] = useState<ProposalStatus | ''>('');
@@ -403,7 +405,8 @@ function ProposalsTab() {
     {
       key: 'actions',
       title: '',
-      render: (p) => (
+      render: (p) =>
+        !editable ? null : (
         <div className="flex items-center justify-end gap-1">
           {p.status === 'DRAFT' && (
             <button
@@ -488,10 +491,12 @@ function ProposalsTab() {
             setManagerId(null);
           }}
         />
+        {editable && (
         <button onClick={() => setShowCreate(true)} className="btn-primary shrink-0">
           <Plus className="h-4 w-4" />
           Новое КП
         </button>
+        )}
       </div>
 
       <DataTable

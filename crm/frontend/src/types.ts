@@ -56,39 +56,100 @@ export type TaskType =
   | 'PERSONAL';
 export type AccessMethod = 'KEYS' | 'ONSITE';
 
+/** Положение раздела на странице «Роли и доступы» */
+export type Level = 'none' | 'view' | 'edit';
+
+/** Разделы CRM — те же ключи, что на сервере (common/access.ts) */
+export type SectionKey =
+  | 'funnel'
+  | 'dashboard'
+  | 'clients'
+  | 'tasks'
+  | 'calendar'
+  | 'team'
+  | 'shifts'
+  | 'checklists'
+  | 'proposals'
+  | 'reminders'
+  | 'analytics'
+  | 'finance'
+  | 'bonuses'
+  | 'reports'
+  | 'services'
+  | 'users'
+  | 'history'
+  | 'trash'
+  | 'security';
+
+/** Особые права — то, что не укладывается в «Смотрит / Работает» */
+export type SpecialKey =
+  | 'allData'
+  | 'allTasks'
+  | 'editSentProposals'
+  | 'cleanerRates'
+  | 'trashPurge'
+  | 'acceptsLeads';
+
+export interface Access {
+  sections: Record<SectionKey, Level>;
+  special: Record<SpecialKey, boolean>;
+}
+
 export interface AuthUser {
   id: string;
   login: string;
   fullName: string;
   role: Role;
-  /** расширенный доступ: видит всё как директор, но без финансов */
-  canManageOps?: boolean;
-  /** ТЗ 1.2 — полный доступ к модулю задач (все задачи компании) */
-  canManageTasks?: boolean;
-  /** личный доступ к корзине (не следует из роли) */
-  canSeeTrash?: boolean;
-  /** персональный запрет на финансы — сильнее роли */
-  noFinance?: boolean;
-  /** Персональный доступ к ведомостям — сильнее запрета на финансы */
-  canSeeReports?: boolean;
-  /** владелец компании: единственный, кто может удалять сотрудников */
+  /** владелец компании: доступ всегда полный, раздаёт доступы остальным */
   isOwner?: boolean;
+  /**
+   * Действующий доступ — его считает сервер (роль, личные настройки
+   * основателя). Страница только прячет то, что закрыто: сам запрет стоит
+   * на сервере, и прямой запрос к закрытому разделу получит отказ.
+   */
+  access?: Access;
+}
+
+const RANK: Record<Level, number> = { none: 0, view: 1, edit: 2 };
+
+/** Положение раздела у сотрудника */
+export function sectionLevel(u: AuthUser | null | undefined, key: SectionKey): Level {
+  if (!u) return 'none';
+  if (u.isOwner) return 'edit';
+  return u.access?.sections?.[key] ?? 'none';
+}
+
+/** Раздел открыт хотя бы для просмотра */
+export function canView(u: AuthUser | null | undefined, key: SectionKey): boolean {
+  return RANK[sectionLevel(u, key)] >= RANK.view;
+}
+
+/** В разделе можно работать: создавать, править, удалять */
+export function canEdit(u: AuthUser | null | undefined, key: SectionKey): boolean {
+  return sectionLevel(u, key) === 'edit';
+}
+
+/** Открыт ли хотя бы один из разделов — для справочников, нужных в нескольких местах */
+export function canViewAny(u: AuthUser | null | undefined, keys: SectionKey[]): boolean {
+  return keys.some((k) => canView(u, k));
+}
+
+export function hasSpecial(u: AuthUser | null | undefined, key: SpecialKey): boolean {
+  if (!u) return false;
+  if (u.isOwner) return key !== 'acceptsLeads';
+  return u.access?.special?.[key] === true;
 }
 
 /**
- * Видит ли пользователь СВОДНЫЕ данные компании: аналитику по менеджерам,
- * общую ленту журнала изменений, чужие профили.
+ * Видит ли пользователь СВОДНЫЕ данные компании: аналитику по каждому
+ * менеджеру, общую ленту журнала изменений, чужие профили. Особое право
+ * «Видит данные всей компании» на странице «Роли и доступы».
  *
- * Не путать с доступом к РАЗДЕЛАМ: менеджер работает во всех разделах, кроме
- * финансовых. Права на разделы — это userManagesOps / userManagesCatalogs
- * ниже (на бэкенде — permissions.ts). И не путать с клиентской базой: заказы
- * и клиенты общие для всех, это userSeesWholeBase.
+ * Не путать с клиентской базой: заказы и клиенты общие для всех, это
+ * userSeesWholeBase.
  */
 export function userSeesAll(u?: AuthUser | null): boolean {
-  return (
-    !!u &&
-    (u.role === 'DIRECTOR' || u.role === 'SUPERVISOR' || u.canManageOps === true)
-  );
+  return hasSpecial(u, 'allData');
 }
 
 /**
@@ -100,83 +161,30 @@ export function userSeesAll(u?: AuthUser | null): boolean {
  * Раньше каждый видел только своих, и стоило человеку заболеть — его сделки
  * замирали: коллега их просто не находил.
  *
- * Отдельно от userSeesAll намеренно: сводные данные компании (аналитика,
- * общая история изменений, профили) остались у руководства, а личные списки —
- * задачи и напоминания — у каждого свои. То же правило на сервере:
- * seesWholeBase в common/decorators/current-user.decorator.ts.
+ * То же правило на сервере: seesWholeBase в current-user.decorator.ts.
  */
 export function userSeesWholeBase(u?: AuthUser | null): boolean {
   return !!u;
 }
 
-/**
- * Операционное управление: команда, бригады, выезды, учёт смен (право
- * `ops:manage`). Есть у каждого сотрудника компании — у бригады и выезда
- * нет владельца, «моих клинеров» не бывает.
- */
+/** Команда, бригады, выезды, учёт смен — раздел «Команда» или «Смены» на «Работает» */
 export function userManagesOps(u?: AuthUser | null): boolean {
-  return !!u;
-}
-
-/**
- * Справочники компании: услуги и цены, шаблоны чек-листов и КП
- * (права `services:manage`, `checklists:manage`, `proposals:templates`).
- * Открыты всем сотрудникам — это рабочие инструменты, а не деньги компании.
- */
-export function userManagesCatalogs(u?: AuthUser | null): boolean {
-  return !!u;
+  return canEdit(u, 'team') || canEdit(u, 'shifts');
 }
 
 /** Ведёт ли пользователь ВСЕ задачи компании, а не только свои (ТЗ 1.2) */
 export function userManagesTasks(u?: AuthUser | null): boolean {
-  return userSeesAll(u) || u?.canManageTasks === true;
+  return hasSpecial(u, 'allTasks');
 }
 
-/**
- * Книга доходов и расходов, премии — только руководитель.
- * Это деньги компании целиком, а не «свои» операции сотрудника.
- */
-/**
- * Персональный запрет на деньги компании — сильнее любой роли.
- *
- * Отличается от userSeesFinance: книга доходов менеджеру не положена по роли,
- * а платёжные ведомости он ведёт — это его работа. Сотруднику же, которому
- * владелец закрыл деньги, закрыты и ведомости: там и цена заказа, и выплаты
- * работникам.
- */
-export function userFinanceBanned(u?: AuthUser | null): boolean {
-  return u?.noFinance === true;
-}
-
-/**
- * Видит ли сотрудник платёжные ведомости.
- *
- * Ведомость — рабочий документ (бригада, объект, выплаты за смену), а не
- * книга доходов компании. Поэтому запрет «без доступа к финансам» здесь
- * перебивается персональной галочкой: владелец открывает ведомости
- * конкретному человеку, не открывая ему прибыль и расходы.
- */
+/** Видит ли сотрудник платёжные ведомости */
 export function userSeesReports(u?: AuthUser | null): boolean {
-  if (!u) return false;
-  // у управляющего ведомости — часть работы: он ведёт выезды и выплаты
-  // бригадам и отправляет отчёты руководству
-  if (u.role === 'SUPERVISOR') return true;
-  // менеджеру ведомости не положены вовсе — только по личной галочке
-  // руководителя (решение владельца); то же правило на сервере
-  if (u.role === 'MANAGER') return u.canSeeReports === true;
-  return !u.noFinance || u.canSeeReports === true;
+  return canView(u, 'reports');
 }
 
+/** Деньги компании: выручка, прибыль, книга доходов и расходов, выплаты */
 export function userSeesFinance(u?: AuthUser | null): boolean {
-  /*
-   * Персональный запрет сильнее роли: у руководителя с галочкой «без доступа
-   * к финансам» деньги закрыты так же, как у менеджера. Проверка стоит первой,
-   * чтобы никакая роль её не перебила.
-   */
-  if (u?.noFinance) return false;
-  // управляющий ведёт книгу доходов и расходов наравне с руководителем
-  // (решение владельца)
-  return u?.role === 'DIRECTOR' || u?.role === 'SUPERVISOR';
+  return canView(u, 'finance');
 }
 
 /**
@@ -185,6 +193,11 @@ export function userSeesFinance(u?: AuthUser | null): boolean {
  */
 export function userCanExportReport(u?: AuthUser | null): boolean {
   return u?.isOwner === true && userSeesFinance(u);
+}
+
+/** Страница «Роли и доступы» — только основатель (решение владельца) */
+export function userManagesAccess(u?: AuthUser | null): boolean {
+  return u?.isOwner === true;
 }
 
 /**
@@ -198,30 +211,13 @@ export function userCanEditAccount(
   return !target.isOwner || viewer?.id === target.id;
 }
 
-/**
- * Ops-менеджер: видит всё как директор, но БЕЗ денег.
- *
- * Отдельная проверка нужна там, где раздел закрыт именно от него, а обычному
- * менеджеру доступен — например, свои платёжные ведомости и выплаты.
- * Путать это с userSeesFinance нельзя: иначе менеджер, удаливший собственную
- * ведомость, не увидит её в корзине и не сможет восстановить.
- */
-export function userIsOpsOnly(u?: AuthUser | null): boolean {
-  return !!u && u.canManageOps === true && u.role !== 'DIRECTOR';
-}
-
-/**
- * Корзина — только руководителю и только с личным правом.
- *
- * Руководителей в компании несколько, но разбирать удалённое доверено
- * конкретным людям, поэтому мало быть руководителем — нужен ещё и флаг
- * в карточке сотрудника. Менеджерам раздел закрыт целиком (решение владельца).
- */
+/** Корзина — раздел «Корзина» */
 export function userSeesTrash(u?: AuthUser | null): boolean {
-  return u?.canSeeTrash === true && u?.role === 'DIRECTOR';
+  return canView(u, 'trash');
 }
+/** Удалять из корзины навсегда — особое право и открытая корзина */
 export function userCanPurge(u?: AuthUser | null): boolean {
-  return userSeesTrash(u);
+  return userSeesTrash(u) && hasSpecial(u, 'trashPurge');
 }
 
 export interface Manager {

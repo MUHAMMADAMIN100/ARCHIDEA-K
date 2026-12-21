@@ -17,6 +17,8 @@ import {
 } from '../common/decorators/current-user.decorator';
 import { can } from '../common/permissions';
 import { CreateBankDto, UpdateBankDto } from './dto/bank.dto';
+import { Section } from '../common/decorators/section.decorator';
+import { BANK_READERS } from '../common/section-groups';
 
 /**
  * Справочник банков (ТЗ 3.1).
@@ -30,10 +32,12 @@ import { CreateBankDto, UpdateBankDto } from './dto/bank.dto';
  * право то же, что на саму книгу, — finance:manage.
  */
 @UseGuards(JwtAuthGuard)
+@Section('finance')
 @Controller('banks')
 export class BanksController {
   constructor(private service: BanksService) {}
 
+  @Section(BANK_READERS)
   @Get()
   list() {
     return this.service.list();

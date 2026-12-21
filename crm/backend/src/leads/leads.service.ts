@@ -22,6 +22,8 @@ import { parseDate } from '../common/time/dushanbe';
 import { formatPhone, normalizePhone } from '../common/validation/contact';
 import { unitPrice } from '../orders/order-pricing';
 import { LeadIntakeDto } from './dto/intake.dto';
+import { computeAccess, takesSiteLeads } from '../common/access';
+import { LeadSeat, chooseLeadManager } from './lead-round';
 
 const TYPE_MAP: Record<string, CleaningType> = {
   maintenance: CleaningType.GENERAL, // услуга закрыта — старые кэши сайта считаем генеральной
@@ -41,6 +43,12 @@ export class LeadsService {
   private readonly logger = new Logger('LeadsIntake');
   // простой rate-limit: телефон -> время последней заявки
   private recent = new Map<string, number>();
+  /*
+   * Заявки распределяются по одной. Кому отдать следующую, видно по уже
+   * созданным заявкам; две заявки, пришедшие в одну секунду, без очереди
+   * увидели бы один и тот же круг и могли достаться одному человеку.
+   */
+  private intakeQueue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private prisma: PrismaService,
@@ -50,7 +58,14 @@ export class LeadsService {
   ) {}
 
   /** Приём заявки с лендинга: дедуп клиента, создание заказа, авто-назначение, уведомление */
-  async intake(dto: LeadIntakeDto) {
+  intake(dto: LeadIntakeDto) {
+    const run = this.intakeQueue.then(() => this.intakeOne(dto));
+    // ошибка одной заявки не должна останавливать очередь для следующих
+    this.intakeQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async intakeOne(dto: LeadIntakeDto) {
     // 1. Антиспам honeypot
     if (dto.company && dto.company.trim() !== '') {
       this.logger.warn('Honeypot сработал — заявка отклонена');
@@ -115,14 +130,21 @@ export class LeadsService {
      * 3. Кому заявка.
      *
      * Клиент, который уже обращался, возвращается к СВОЕМУ менеджеру мимо
-     * очереди: тот знает историю, договорённости и цену прошлой уборки.
-     * Новый клиент идёт следующему по очереди.
+     * жребия: тот знает историю, договорённости и цену прошлой уборки. Но
+     * только если этот менеджер сейчас в раздаче — заявки уволенному или
+     * тому, кого основатель убрал из раздачи, пролежали бы без звонка.
+     * Все остальные заявки разыгрываются жребием поровну.
      */
     const known = await this.prisma.client.findUnique({
       where: { phone: normalizePhone(contact.phone) || contact.phone },
       select: { managerId: true },
     });
-    const managerId = known?.managerId ?? (await this.pickManager());
+    const pool = await this.leadPool();
+    const toKnown =
+      !!known?.managerId && pool.some((s) => s.id === known.managerId);
+    // заявка постоянного клиента круг не тратит: она не разыгрывается
+    const drawn = toKnown ? null : chooseLeadManager(pool);
+    const managerId = toKnown ? known!.managerId : (drawn?.id ?? null);
 
     // 4. Клиент (защита от дублей по телефону)
     const { client } = await this.clients.findOrCreateByPhone({
@@ -132,6 +154,20 @@ export class LeadsService {
       source: LeadSource.SITE,
       managerId: managerId ?? undefined,
     });
+
+    /*
+     * Постоянный клиент, чей менеджер не в раздаче (его убрали из неё или он
+     * уволен), достаётся по жребию другому — и клиент переходит к нему
+     * вместе с заявкой. Иначе в карточке ответственным остался бы прежний
+     * менеджер, а следующая заявка того же клиента снова ушла бы в жребий —
+     * возможно, к третьему человеку, который истории клиента не знает.
+     */
+    if (drawn && client.managerId !== drawn.id) {
+      await this.prisma.client.update({
+        where: { id: client.id },
+        data: { managerId: drawn.id },
+      });
+    }
 
     // 5. Заказ на этапе «Новая заявка».
     // Числа из заявки клампим в [0, 2e9] — заявка не может задать отрицательную
@@ -260,6 +296,15 @@ export class LeadsService {
       },
     });
 
+    // круг отмечаем только когда заявка уже сохранена: если заказ не
+    // создался, очередь человека не сгорает
+    if (drawn) {
+      await this.prisma.user.update({
+        where: { id: drawn.id },
+        data: { leadRound: drawn.round },
+      });
+    }
+
     /*
      * 6. Уведомление о новой заявке — всем действующим сотрудникам.
      *
@@ -344,57 +389,33 @@ export class LeadsService {
   }
 
   /**
-   * Кому отдать заявку с сайта — по очереди.
+   * Кто сейчас получает заявки с сайта.
    *
-   * Раньше выбирался менеджер с наименьшим числом активных заказов. На
-   * практике это значило, что все заявки шли одному и тому же: пока он не
-   * закроет свои, он же и остаётся самым свободным по счётчику. Решение
-   * владельца — ровная очередь: заявка уходит тому, кто получал предыдущую
-   * раньше всех, и следующая достанется уже другому.
-   *
-   * Очередь считаем по самой свежей заявке каждого менеджера — отдельного
-   * счётчика в базе не нужно, а порядок остаётся верным и после того, как
-   * кого-то отключили от распределения или добавили нового сотрудника.
+   * Решает не роль, а доступ сотрудника: галочку «Получает заявки с сайта»
+   * основатель ставит на странице «Роли и доступы». У сотрудников, которым
+   * доступ ещё не настраивали, она выводится из прежних настроек — как было
+   * до появления этой страницы.
    */
-  private async pickManager(): Promise<string | null> {
-    const [managers, groups] = await Promise.all([
-      this.prisma.user.findMany({
-        where: {
-          ...NOT_DELETED,
-          // кто принимает заявки, решает галочка acceptsLeads, а не роль:
-          // управляющий раньше был менеджером и не должен выпасть из очереди
-          role: { in: [Role.MANAGER, Role.SUPERVISOR] },
-          isActive: true,
-          acceptsLeads: true,
-        },
-        select: { id: true },
-        orderBy: { createdAt: 'asc' },
-      }),
-      this.prisma.order.groupBy({
-        by: ['managerId'],
-        where: {
-          ...NOT_DELETED,
-          source: LeadSource.SITE,
-          managerId: { not: null },
-        },
-        _max: { createdAt: true },
-      }),
-    ]);
-    if (managers.length === 0) return null;
-
-    const lastBy = new Map(
-      groups.map((g) => [g.managerId, g._max.createdAt?.getTime() ?? 0]),
-    );
-    let best = managers[0].id;
-    let bestAt = Infinity;
-    for (const m of managers) {
-      // ни одной заявки ещё не получал — его очередь первая
-      const at = lastBy.get(m.id) ?? 0;
-      if (at < bestAt) {
-        bestAt = at;
-        best = m.id;
-      }
-    }
-    return best;
+  private async leadPool(): Promise<LeadSeat[]> {
+    const users = await this.prisma.user.findMany({
+      where: { ...NOT_DELETED, isActive: true, isOwner: false },
+      select: {
+        id: true,
+        role: true,
+        isOwner: true,
+        access: true,
+        acceptsLeads: true,
+        canManageOps: true,
+        canManageTasks: true,
+        canSeeTrash: true,
+        noFinance: true,
+        canSeeReports: true,
+        leadRound: true,
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    return users
+      .filter((u) => takesSiteLeads(computeAccess(u)))
+      .map((u) => ({ id: u.id, round: u.leadRound }));
   }
 }

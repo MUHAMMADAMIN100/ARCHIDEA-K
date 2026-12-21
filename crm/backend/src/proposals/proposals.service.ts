@@ -11,7 +11,6 @@ import {
   Order,
   Prisma,
   ProposalStatus,
-  Role,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -20,7 +19,7 @@ import {
   AuthUser,
   seesWholeBase,
 } from '../common/decorators/current-user.decorator';
-import { can } from '../common/permissions';
+import { can, hasSpecial } from '../common/permissions';
 import { NOT_DELETED, softDeleteData } from '../common/soft-delete';
 import { formatDate, momentRange, parseDate } from '../common/time/dushanbe';
 import {
@@ -486,9 +485,14 @@ export class ProposalsService {
   async update(user: AuthUser, id: string, dto: UpdateProposalDto) {
     const proposal = await this.getOne(user, id);
 
-    if (proposal.status !== ProposalStatus.DRAFT && user.role !== Role.DIRECTOR) {
+    /*
+     * Отправленное КП клиент уже видел. Править его может только тот, кому
+     * основатель дал особое право «Правит уже отправленные КП» (раньше —
+     * только руководитель).
+     */
+    if (proposal.status !== ProposalStatus.DRAFT && !hasSpecial(user, 'editSentProposals')) {
       throw new BadRequestException(
-        'КП уже отправлено клиенту — редактировать может только директор',
+        'КП уже отправлено клиенту — править его может сотрудник с правом «Правит уже отправленные КП»',
       );
     }
 

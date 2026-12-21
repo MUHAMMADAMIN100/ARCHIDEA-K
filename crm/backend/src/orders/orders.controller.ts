@@ -23,8 +23,11 @@ import {
   CurrentUser,
   AuthUser,
 } from '../common/decorators/current-user.decorator';
+import { Section } from '../common/decorators/section.decorator';
+import { ORDER_READERS } from '../common/section-groups';
 
 @UseGuards(JwtAuthGuard)
+@Section('funnel')
 @Controller('orders')
 export class OrdersController {
   constructor(
@@ -32,6 +35,7 @@ export class OrdersController {
     private plan: PlanService,
   ) {}
 
+  @Section(ORDER_READERS)
   @Get()
   list(
     @CurrentUser() user: AuthUser,
@@ -42,6 +46,7 @@ export class OrdersController {
     return this.service.list(user, { stage, managerId, search });
   }
 
+  @Section(['funnel', 'clients'])
   @Get('board')
   board(
     @CurrentUser() user: AuthUser,
@@ -55,6 +60,7 @@ export class OrdersController {
    * Заказы для календаря: весь диапазон дней целиком, любые этапы.
    * Тоже выше маршрута ':id' — иначе «calendar» прочитался бы как id заказа.
    */
+  @Section(['calendar', 'funnel'])
   @Get('calendar')
   calendar(
     @CurrentUser() user: AuthUser,
@@ -78,6 +84,7 @@ export class OrdersController {
     return this.service.archive(user, stage);
   }
 
+  @Section(ORDER_READERS)
   @Get(':id')
   getOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.getOne(user, id);
@@ -131,12 +138,14 @@ export class OrdersController {
    * Считается на лету из объёма, выработки услуги и числа людей — хранить
    * его нельзя: поменяли бригаду, а в сохранённом плане прежние сроки.
    */
+  @Section(ORDER_READERS)
   @Get(':id/plan')
   planOf(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.plan.forOrder(user, id);
   }
 
   /** История изменений заказа (ТЗ 2) */
+  @Section(ORDER_READERS)
   @Get(':id/history')
   history(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.history(user, id);

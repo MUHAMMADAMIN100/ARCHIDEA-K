@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bell, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { userSeesFinance } from '../types';
+import { canEdit, userSeesFinance } from '../types';
 import { deleteRecord, invalidateOrderRelated, useFetch } from '../api/hooks';
 import { Modal, Badge, Spinner, ErrorState, EmptyState, Skeleton } from './ui';
 import { useToast } from './Toast';
@@ -165,13 +165,19 @@ export function OrderModal({
    * Ширину читаем один раз при открытии: если человек повернёт телефон,
    * переключать режим под ним посреди правки — худшее, что можно сделать.
    */
+  /*
+   * Воронка на «Смотрит» (страница «Роли и доступы»): карточка открывается
+   * только для чтения на любом экране, и включить правку нечем. Сервер
+   * такую правку всё равно отклонит — здесь лишь не даём начать её зря.
+   */
+  const canEditOrder = canEdit(user, 'funnel');
   const [editing, setEditing] = useState(
-    () => typeof window === 'undefined' || window.innerWidth >= 640,
+    () => canEditOrder && (typeof window === 'undefined' || window.innerWidth >= 640),
   );
   // новый заказ всегда открывается сразу редактируемым — читать там нечего
   useEffect(() => {
-    if (orderId) setEditing(window.innerWidth >= 640);
-  }, [orderId]);
+    if (orderId) setEditing(canEditOrder && window.innerWidth >= 640);
+  }, [orderId, canEditOrder]);
   const [showReminder, setShowReminder] = useState(false);
   // разбивка объекта на блоки, этажи и помещения (ТЗ: объём работ)
   const [showSegments, setShowSegments] = useState(false);
@@ -1029,7 +1035,7 @@ export function OrderModal({
          * Побочно это закрывает ТЗ 6 — в режиме чтения полей для ввода нет,
          * и клавиатуре появляться не от чего.
          */
-        order && !editing ? (
+        order && !editing && canEditOrder ? (
           <button
             type="button"
             onClick={() => setEditing(true)}
@@ -1059,7 +1065,7 @@ export function OrderModal({
             Полосой напоминаем, что карточка открыта для чтения, и даём
             вторую точку входа в правку — не все ищут иконку в углу.
           */}
-          {!editing && (
+          {!editing && canEditOrder && (
             <button
               type="button"
               onClick={() => setEditing(true)}
@@ -1068,6 +1074,11 @@ export function OrderModal({
               <Pencil className="h-4 w-4" />
               Изменить заказ
             </button>
+          )}
+          {!canEditOrder && (
+            <div className="rounded-lg border border-navy-100 bg-navy-50 px-3 py-2 text-sm text-navy-700">
+              Заказ открыт только для просмотра: воронка открыта вам в режиме «Смотрит».
+            </div>
           )}
 
           {/*
@@ -2164,14 +2175,16 @@ export function OrderModal({
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
                   <label className="label !mb-0">Назначить команду (клинеры)</label>
-                  <button
-                    type="button"
-                    onClick={() => setShowReminder(true)}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:underline"
-                  >
-                    <Bell className="h-3.5 w-3.5" />
-                    Напомнить позвонить
-                  </button>
+                  {canEdit(user, 'reminders') && (
+                    <button
+                      type="button"
+                      onClick={() => setShowReminder(true)}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:underline"
+                    >
+                      <Bell className="h-3.5 w-3.5" />
+                      Напомнить позвонить
+                    </button>
+                  )}
                 </div>
                 <CleanerPicker value={selectedCleaners} onChange={handleCleanersChange} />
                 {/*
@@ -2288,7 +2301,7 @@ export function OrderModal({
           */}
           {tab === 'checklist' && (
             <div className="animate-page-in">
-              <OrderChecklistCard orderId={order.id} canEdit />
+              <OrderChecklistCard orderId={order.id} canEdit={canEditOrder} />
             </div>
           )}
 

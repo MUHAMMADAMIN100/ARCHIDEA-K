@@ -23,6 +23,7 @@ import {
   CreateShiftGroupDto,
   UpdateShiftGroupDto,
 } from './dto/shift-group.dto';
+import { Section } from '../common/decorators/section.decorator';
 
 /**
  * Выезды бригад на объекты (ТЗ 4): куда, когда и с кем ездили.
@@ -36,6 +37,7 @@ import {
  * штрафы, премии и выручка (см. permissions.ts).
  */
 @UseGuards(JwtAuthGuard)
+@Section('shifts')
 @Controller('shift-groups')
 export class ShiftGroupsController {
   constructor(private service: ShiftGroupsService) {}

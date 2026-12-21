@@ -18,7 +18,7 @@ import {
 import { formatDateTimeTz } from '../lib/date';
 import { formatPhone, phoneHref } from '../lib/contact';
 import { tempId, nowISO, withRetry } from '../lib/util';
-import { userManagesTasks } from '../types';
+import { canEdit, userManagesTasks } from '../types';
 import type { Task, TaskPriority, TaskStatus, TaskType } from '../types';
 
 const STATUSES: TaskStatus[] = ['OPEN', 'IN_PROGRESS', 'DONE'];
@@ -41,6 +41,8 @@ export function Tasks() {
    * но не могла ни поставить, ни назначить, ни удалить ни одной.
    */
   const canAssign = userManagesTasks(user);
+  // «Смотрит» — задачи видны, но не создаются, не меняются и не удаляются
+  const editable = canEdit(user, 'tasks');
   /*
    * Завести задачу может каждый — но сотрудник без доступа к задачам компании
    * только САМОМУ СЕБЕ (список исполнителей ему бэкенд отдаёт из одной строки).
@@ -174,10 +176,12 @@ export function Tasks() {
       <PageHeader
         title="Задачи"
         action={
-          <button onClick={() => setShowAdd(true)} className="btn-primary">
-            <Plus className="h-4 w-4" />
-            Новая задача
-          </button>
+          editable ? (
+            <button onClick={() => setShowAdd(true)} className="btn-primary">
+              <Plus className="h-4 w-4" />
+              Новая задача
+            </button>
+          ) : undefined
         }
       />
 
@@ -202,9 +206,9 @@ export function Tasks() {
               // приоритет, все исполнители и их статусы можно менять на месте
               <div
                 key={t.id}
-                onClick={() => setEditTask(t)}
-                title="Открыть задачу"
-                className="card-interactive p-4"
+                onClick={editable ? () => setEditTask(t) : undefined}
+                title={editable ? 'Открыть задачу' : undefined}
+                className={editable ? 'card-interactive p-4' : 'card p-4'}
               >
                 <div className="flex flex-wrap items-start gap-3">
                   <div className="min-w-0 flex-1">
@@ -267,7 +271,7 @@ export function Tasks() {
                     </div>
                   </div>
 
-                  {(canAssign || isOwnPersonalTask(t)) && (
+                  {editable && (canAssign || isOwnPersonalTask(t)) && (
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -296,6 +300,7 @@ export function Tasks() {
                       </span>
                       <select
                         value={a.status}
+                        disabled={!editable}
                         onChange={(e) =>
                           setStatus(t, a.userId, e.target.value as TaskStatus)
                         }

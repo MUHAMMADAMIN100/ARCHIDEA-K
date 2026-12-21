@@ -15,7 +15,7 @@ import { useBackgroundSave } from '../lib/save';
 import { useDialog } from '../components/Dialog';
 import { useAuth } from '../auth/AuthContext';
 import { tempId, withRetry } from '../lib/util';
-import { ROLE_TITLE, userCanEditAccount } from '../types';
+import { ROLE_TITLE, canEdit, userCanEditAccount, userManagesAccess } from '../types';
 import type { Manager, Role } from '../types';
 
 export function UsersPage() {
@@ -26,6 +26,8 @@ export function UsersPage() {
   const { user } = useAuth();
   const { data, loading, reload, setData } = useFetch<Manager[]>('/users');
   const [showAdd, setShowAdd] = useState(false);
+  // «Смотрит» — список виден, но добавлять и отключать нельзя
+  const editable = canEdit(user, 'users');
 
   const removeUser = async (u: Manager) => {
     const ok = await dialog.confirm({
@@ -89,10 +91,12 @@ export function UsersPage() {
       <PageHeader
         title="Сотрудники"
         action={
-          <button onClick={() => setShowAdd(true)} className="btn-primary">
-            <Plus className="h-4 w-4" />
-            Добавить сотрудника
-          </button>
+          editable ? (
+            <button onClick={() => setShowAdd(true)} className="btn-primary">
+              <Plus className="h-4 w-4" />
+              Добавить сотрудника
+            </button>
+          ) : undefined
         }
       />
 
@@ -139,10 +143,10 @@ export function UsersPage() {
                         : 'bg-blue-100 text-blue-700'
                   }
                 >
-                  {ROLE_TITLE[u.role]}
+                  {u.isOwner ? 'Основатель' : ROLE_TITLE[u.role]}
                 </Badge>
                 <div className="flex items-center gap-1">
-                  {userCanEditAccount(user, u) ? (
+                  {editable && userCanEditAccount(user, u) ? (
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -157,7 +161,11 @@ export function UsersPage() {
                   ) : (
                     // аккаунт основателя отключить может только он сам
                     <span
-                      title="Аккаунт основателя может менять только сам основатель"
+                      title={
+                        editable
+                          ? 'Аккаунт основателя может менять только сам основатель'
+                          : undefined
+                      }
                       className={`text-xs font-semibold ${
                         u.isActive ? 'text-green-600' : 'text-navy-600'
                       }`}
@@ -194,6 +202,7 @@ export function UsersPage() {
         <AddUserModal
           onClose={() => setShowAdd(false)}
           onCreate={createUser}
+          canPickRole={userManagesAccess(user)}
         />
       )}
     </div>
@@ -203,8 +212,11 @@ export function UsersPage() {
 function AddUserModal({
   onClose,
   onCreate,
+  canPickRole,
 }: {
   onClose: () => void;
+  /** Роль выбирает только основатель; остальные добавляют менеджера */
+  canPickRole: boolean;
   onCreate: (payload: {
     fullName: string;
     login: string;
@@ -237,14 +249,26 @@ function AddUserModal({
           <label className="label">Пароль * (мин. 8 символов)</label>
           <PasswordInput value={password} onChange={setPassword} placeholder="••••••••" />
         </div>
-        <div>
-          <label className="label">Роль</label>
-          <select className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
-            <option value="MANAGER">Менеджер</option>
-            <option value="SUPERVISOR">Управляющий</option>
-            <option value="DIRECTOR">Руководитель</option>
-          </select>
-        </div>
+        {canPickRole ? (
+          <div>
+            <label className="label">Роль</label>
+            <select className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+              <option value="MANAGER">Менеджер</option>
+              <option value="SUPERVISOR">Управляющий</option>
+              <option value="DIRECTOR">Руководитель</option>
+            </select>
+          </div>
+        ) : null}
+        {/*
+          Новичок получает разделы своей роли, но заявки с сайта ему не
+          распределяются, пока основатель не включит это сам: иначе только что
+          заведённая учётка сразу попадала бы в раздачу.
+        */}
+        <p className="rounded-xl bg-navy-50 px-3 py-2.5 text-xs text-navy-600">
+          {canPickRole
+            ? 'Сотрудник получит разделы выбранной роли. Заявки с сайта ему не распределяются, пока вы не включите это на странице «Роли и доступы».'
+            : 'Сотрудник будет добавлен менеджером. Роль, доступ к разделам и заявки с сайта настраивает основатель на странице «Роли и доступы».'}
+        </p>
         <div className="flex justify-end gap-2 pt-2">
           <button onClick={onClose} className="btn-ghost">Отмена</button>
           <button

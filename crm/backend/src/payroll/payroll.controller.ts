@@ -18,6 +18,7 @@ import {
 } from '../common/decorators/current-user.decorator';
 import { can, managesOps } from '../common/permissions';
 import { CreateFineDto, MarkDayDto } from './dto/payroll.dto';
+import { Section } from '../common/decorators/section.decorator';
 
 /**
  * Смены, штрафы и выплаты.
@@ -34,6 +35,7 @@ import { CreateFineDto, MarkDayDto } from './dto/payroll.dto';
  * а также мог выписать или снять штраф.
  */
 @UseGuards(JwtAuthGuard)
+@Section('shifts')
 @Controller('payroll')
 export class PayrollController {
   constructor(private service: PayrollService) {}
@@ -60,6 +62,7 @@ export class PayrollController {
     }
   }
 
+  @Section(['shifts', 'finance', 'bonuses'])
   @Get()
   summary(
     @CurrentUser() user: AuthUser,
@@ -100,6 +103,7 @@ export class PayrollController {
     return this.service.removeShift(user, id);
   }
 
+  @Section(['shifts', 'finance', 'bonuses'])
   @Get('fines')
   listFines(
     @CurrentUser() user: AuthUser,

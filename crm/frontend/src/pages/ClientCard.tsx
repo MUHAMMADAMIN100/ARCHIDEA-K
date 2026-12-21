@@ -18,7 +18,7 @@ import {
   useFetch,
 } from '../api/hooks';
 import { useAuth } from '../auth/AuthContext';
-import { userSeesWholeBase } from '../types';
+import { canEdit, userSeesWholeBase } from '../types';
 import {
   Skeleton,
   PageHeader,
@@ -94,6 +94,12 @@ export function ClientCard() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  /*
+   * Клиента правит тот, у кого «Работает» в клиентах или в воронке (как на
+   * сервере: заказ без клиента не завести). Удаляет — только «Клиенты».
+   */
+  const editable = canEdit(user, 'clients') || canEdit(user, 'funnel');
+  const canDelete = canEdit(user, 'clients');
   const toast = useToast();
   const backgroundSave = useBackgroundSave();
   const dialog = useDialog();
@@ -390,6 +396,7 @@ export function ClientCard() {
         >
           <ArrowLeft className="h-4 w-4" /> Назад
         </button>
+        {canDelete && (
         <button
           onClick={removeClient}
           title="Удалить клиента"
@@ -398,6 +405,7 @@ export function ClientCard() {
           <Trash2 className="h-4 w-4" />
           Удалить
         </button>
+        )}
       </div>
 
       <PageHeader
@@ -420,13 +428,15 @@ export function ClientCard() {
               <Phone className="h-4 w-4 shrink-0" />
               <span className="truncate">{formatPhone(data.phone)}</span>
             </a>
-            <button
-              onClick={() => setShowReminder(true)}
-              className="btn-ghost min-w-0 flex-1 basis-[12rem] justify-center text-xs font-medium sm:basis-auto sm:flex-none sm:text-sm"
-            >
-              <PhoneCall className="h-4 w-4 shrink-0" />
-              <span className="truncate">Напомнить позвонить</span>
-            </button>
+            {canEdit(user, 'reminders') && (
+              <button
+                onClick={() => setShowReminder(true)}
+                className="btn-ghost min-w-0 flex-1 basis-[12rem] justify-center text-xs font-medium sm:basis-auto sm:flex-none sm:text-sm"
+              >
+                <PhoneCall className="h-4 w-4 shrink-0" />
+                <span className="truncate">Напомнить позвонить</span>
+              </button>
+            )}
           </div>
         }
       />
@@ -454,8 +464,12 @@ export function ClientCard() {
       )}
 
       <div className="grid gap-4 lg:grid-cols-3">
-        {/* Левая колонка — инфо + предпочтения + теги + заметки */}
-        <div className="space-y-4">
+        {/* Левая колонка — инфо + предпочтения + теги + заметки.
+            «Смотрит» — всё видно, но поля и кнопки выключены разом */}
+        <fieldset
+          disabled={!editable}
+          className="m-0 min-w-0 space-y-4 border-0 p-0 disabled:opacity-100"
+        >
           <div className="card p-5">
             <div className="mb-3 flex items-center justify-between gap-2">
               <h3 className="font-bold text-navy-900">Информация</h3>
@@ -650,7 +664,7 @@ export function ClientCard() {
               Сохранить предпочтения и заметки
             </button>
           </div>
-        </div>
+        </fieldset>
 
         {/* Правая колонка — заказы и история изменений */}
         <div className="lg:col-span-2">
@@ -664,7 +678,7 @@ export function ClientCard() {
                 value={tab}
                 onChange={setTab}
               />
-              {tab === 'orders' && (
+              {tab === 'orders' && canEdit(user, 'funnel') && (
                 <button onClick={() => setShowAddOrder(true)} className="btn-ghost">
                   <Plus className="h-4 w-4" />
                   Новый заказ

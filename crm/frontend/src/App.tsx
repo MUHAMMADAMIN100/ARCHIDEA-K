@@ -13,8 +13,9 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
 import { Login } from './pages/Login';
 import { lazyWithRetry } from './lib/lazyWithRetry';
-import { userSeesReports, userSeesFinance, userSeesTrash } from './types';
-import type { Role } from './types';
+import { canEdit, canViewAny, userManagesAccess } from './types';
+import type { AuthUser, SectionKey } from './types';
+import { Lock } from 'lucide-react';
 
 // Разделы грузятся по требованию (code-splitting) — тяжёлые библиотеки
 // (recharts, dnd) не попадают в стартовый бандл и на страницу логина.
@@ -42,6 +43,7 @@ const Checklists = lazyWithRetry(() => import('./pages/Checklists').then((m) => 
 const Offers = lazyWithRetry(() => import('./pages/Offers').then((m) => ({ default: m.Offers })));
 const OfferView = lazyWithRetry(() => import('./pages/OfferView').then((m) => ({ default: m.OfferView })));
 const Reminders = lazyWithRetry(() => import('./pages/Reminders').then((m) => ({ default: m.Reminders })));
+const AccessPage = lazyWithRetry(() => import('./pages/Access').then((m) => ({ default: m.AccessPage })));
 
 function Protected({ children }: { children: JSX.Element }) {
   const { user, loading } = useAuth();
@@ -51,40 +53,120 @@ function Protected({ children }: { children: JSX.Element }) {
 }
 
 /**
- * Платёжные ведомости.
- *
- * Закрыты не по роли, а по личной галочке «без доступа к финансам»: менеджер
- * ведомости составляет — это его работа. Но запрет перебивается второй
- * галочкой «но ведомости — открыть»: ведомость это рабочий документ, а не
- * книга доходов компании. Ту же проверку делает сервер.
+ * Куда вести сотрудника «на главную»: воронка, а если она ему закрыта —
+ * первый открытый раздел в порядке меню. Без этого человек без воронки
+ * после входа упирался бы в «Нет доступа».
  */
-function MoneyBanned({ children }: { children: JSX.Element }) {
-  const { user } = useAuth();
-  if (user && !userSeesReports(user)) return <Navigate to="/" replace />;
-  return children;
+const HOME_ORDER: [string, SectionKey[]][] = [
+  ['/', ['funnel']],
+  ['/dashboard', ['dashboard']],
+  ['/clients', ['clients']],
+  ['/tasks', ['tasks']],
+  ['/calendar', ['calendar']],
+  ['/team', ['team']],
+  ['/shifts', ['shifts']],
+  ['/checklists', ['checklists']],
+  ['/offers', ['proposals']],
+  ['/reminders', ['reminders']],
+  ['/finance', ['analytics', 'finance', 'bonuses']],
+  ['/reports', ['reports']],
+  ['/tariffs', ['services']],
+  ['/users', ['users']],
+  ['/history', ['history']],
+  ['/trash', ['trash']],
+  ['/security', ['security']],
+];
+
+export function homePath(user: AuthUser | null): string | null {
+  if (!user) return null;
+  const found = HOME_ORDER.find(([, keys]) => canViewAny(user, keys));
+  return found ? found[0] : null;
 }
 
-function RoleOnly({
-  roles,
-  children,
-}: {
-  roles: Role[];
-  children: JSX.Element;
-}) {
+/** Экран вместо закрытого раздела — понятный текст, а не пустая страница */
+function NoAccess({ editOnly = false }: { editOnly?: boolean }) {
   const { user } = useAuth();
-  if (user && !roles.includes(user.role)) return <Navigate to="/" replace />;
-  return children;
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const home = homePath(user);
+  return (
+    <div className="mx-auto mt-16 max-w-md rounded-2xl border border-navy-100 bg-white p-8 text-center shadow-card">
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-navy-50 text-navy-600">
+        <Lock className="h-5 w-5" />
+      </div>
+      <h1 className="mt-4 text-lg font-semibold text-navy-900">
+        {editOnly ? 'Раздел открыт только для просмотра' : 'Нет доступа к разделу'}
+      </h1>
+      <p className="mt-2 text-sm text-navy-600">
+        {home
+          ? 'Доступ к разделам выдаёт основатель на странице «Роли и доступы».'
+          : 'Вам пока не открыт ни один раздел. Доступ выдаёт основатель на странице «Роли и доступы».'}
+      </p>
+      {home && home !== pathname && (
+        <button
+          type="button"
+          onClick={() => navigate(home, { replace: true })}
+          className="btn-primary mt-6"
+        >
+          Перейти к своим разделам
+        </button>
+      )}
+    </div>
+  );
 }
 
 /**
- * Корзина закрыта не только в меню, но и по адресу: иначе раздел
- * открывался бы прямой ссылкой у любого, кто её знает.
+ * Раздел открыт по адресу только тем, кому он открыт в «Ролях и доступах»:
+ * спрятать пункт меню мало — раздел открывался бы прямой ссылкой. Сам
+ * запрет стоит на сервере; здесь — понятный экран вместо пустой страницы.
+ *
+ * any — раздел открыт, если открыт любой из перечисленных (карточка
+ * клиента нужна и в «Клиентах», и в воронке). edit — страница, где только
+ * работают (новая ведомость): «Смотрит» её не открывает.
  */
-function TrashOnly({ children }: { children: JSX.Element }) {
+function Gate({
+  any,
+  edit = false,
+  children,
+}: {
+  any: SectionKey[];
+  edit?: boolean;
+  children: JSX.Element;
+}) {
   const { user } = useAuth();
-  if (user && !userSeesTrash(user)) return <Navigate to="/" replace />;
+  if (!user) return children;
+  if (!canViewAny(user, any)) return <NoAccess />;
+  if (edit && !any.some((k) => canEdit(user, k))) return <NoAccess editOnly />;
   return children;
 }
+
+/** Корень CRM — воронка; кому она закрыта, тот попадает в первый открытый раздел */
+function Home() {
+  const { user } = useAuth();
+  const home = homePath(user);
+  if (home && home !== '/') return <Navigate to={home} replace />;
+  if (!home) return <NoAccess />;
+  return <Funnel />;
+}
+
+function OwnerOnly({ children }: { children: JSX.Element }) {
+  const { user } = useAuth();
+  if (user && !userManagesAccess(user)) return <NoAccess />;
+  return children;
+}
+
+/** Карточка клиента открывается отовсюду, где видны клиенты (как на сервере) */
+const CLIENT_CARD: SectionKey[] = [
+  'clients',
+  'funnel',
+  'calendar',
+  'dashboard',
+  'proposals',
+  'reminders',
+  'tasks',
+  'finance',
+  'analytics',
+];
 
 /**
  * Начальный экран — всегда воронка.
@@ -188,102 +270,93 @@ export default function App() {
             закладки и ссылки из уведомлений не ломаются, просто открывают
             рабочий экран.
           */}
-          <Route path="/" element={<Funnel />} />
+          <Route path="/" element={<Home />} />
           {/*
             Прежний адрес воронки остаётся рабочим и открывает её же. Не
             перенаправляем на корень: с воронкой ходят метки вида «?order=…»
             и «?stage=…» из дашборда и уведомлений, а перенаправление их
             отбросило бы — нужная карточка не открылась бы.
           */}
-          <Route path="/funnel" element={<Funnel />} />
-          <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/clients" element={<Clients />} />
-          <Route path="/clients/:id" element={<ClientCard />} />
-          <Route path="/tasks" element={<Tasks />} />
+          <Route path="/funnel" element={<Gate any={['funnel']}><Funnel /></Gate>} />
+          <Route path="/dashboard" element={<Gate any={['dashboard']}><Dashboard /></Gate>} />
+          <Route path="/clients" element={<Gate any={['clients']}><Clients /></Gate>} />
+          <Route path="/clients/:id" element={<Gate any={CLIENT_CARD}><ClientCard /></Gate>} />
+          <Route path="/tasks" element={<Gate any={['tasks']}><Tasks /></Gate>} />
           {/* Календарь открыт всем: сотрудник ведёт в нём свои звонки и выезды.
               Чужие задачи в него попадают только у тех, кто ведёт задачи
               компании — это решает бэкенд, а не маршрут. */}
-          <Route path="/calendar" element={<Calendar />} />
-          <Route path="/team" element={<Team />} />
+          <Route path="/calendar" element={<Gate any={['calendar']}><Calendar /></Gate>} />
+          <Route path="/team" element={<Gate any={['team']}><Team /></Gate>} />
           {/* Смены и выезды — операционный раздел: адрес, состав группы,
               кто куда ездил. Суммы внутри вырезает бэкенд (ТЗ 4). */}
-          <Route path="/shifts" element={<Shifts />} />
+          <Route path="/shifts" element={<Gate any={['shifts']}><Shifts /></Gate>} />
           {/* Ведомости: сотрудник видит и составляет только свои — область
               данных ограничивает сервер. Закрыты они лишь тому, кому владелец
               снял доступ к деньгам: в ведомости и цена заказа, и выплаты. */}
           <Route
             path="/reports"
             element={
-              <MoneyBanned>
+              <Gate any={['reports']}>
                 <Reports />
-              </MoneyBanned>
+              </Gate>
             }
           />
           <Route
             path="/reports/new"
             element={
-              <MoneyBanned>
+              <Gate any={['reports']} edit>
                 <ReportEdit />
-              </MoneyBanned>
+              </Gate>
             }
           />
           <Route
             path="/reports/:id"
             element={
-              <MoneyBanned>
+              <Gate any={['reports']}>
                 <ReportView />
-              </MoneyBanned>
+              </Gate>
             }
           />
           <Route
             path="/reports/:id/edit"
             element={
-              <MoneyBanned>
+              <Gate any={['reports']} edit>
                 <ReportEdit />
-              </MoneyBanned>
+              </Gate>
             }
           />
           {/* Аналитика живёт вкладкой внутри «Финансов»; старый адрес ведёт туда же */}
           <Route path="/analytics" element={<Navigate to="/finance" replace />} />
           {/* Услуги и цены — рабочий справочник компании, открыт всем сотрудникам */}
-          <Route path="/tariffs" element={<Tariffs />} />
-          <Route
-            path="/users"
-            element={
-              <RoleOnly roles={['DIRECTOR']}>
-                <UsersPage />
-              </RoleOnly>
-            }
-          />
-          <Route
-            path="/security"
-            element={
-              <RoleOnly roles={['DIRECTOR']}>
-                <Security />
-              </RoleOnly>
-            }
-          />
+          <Route path="/tariffs" element={<Gate any={['services']}><Tariffs /></Gate>} />
+          <Route path="/users" element={<Gate any={['users']}><UsersPage /></Gate>} />
+          <Route path="/security" element={<Gate any={['security']}><Security /></Gate>} />
+          {/* «Роли и доступы» — только основатель (решение владельца) */}
+          <Route path="/access" element={<OwnerOnly><AccessPage /></OwnerOnly>} />
           {/* ── Разделы, добавленные по ТЗ ── */}
           {/* Корзина — по личному праву сотрудника; очистка внутри — только руководителю */}
           <Route
             path="/trash"
             element={
-              <TrashOnly>
+              <Gate any={['trash']}>
                 <Trash />
-              </TrashOnly>
+              </Gate>
             }
           />
           {/* «Финансы»: аналитика — всем сотрудникам, книга и премии —
               только тем, кому открыты деньги; страница сама прячет вкладки
               с деньгами, а сервер отвечает 403 на прямые запросы. */}
-          <Route path="/finance" element={<Finance />} />
+          <Route
+            path="/finance"
+            element={<Gate any={['analytics', 'finance', 'bonuses']}><Finance /></Gate>}
+          />
           {/* История изменений: сотруднику показываются его собственные
               действия, руководству — вся лента. Отбор делает бэкенд. */}
-          <Route path="/history" element={<History />} />
-          <Route path="/checklists" element={<Checklists />} />
-          <Route path="/offers" element={<Offers />} />
-          <Route path="/offers/:id" element={<OfferView />} />
-          <Route path="/reminders" element={<Reminders />} />
+          <Route path="/history" element={<Gate any={['history']}><History /></Gate>} />
+          <Route path="/checklists" element={<Gate any={['checklists']}><Checklists /></Gate>} />
+          <Route path="/offers" element={<Gate any={['proposals']}><Offers /></Gate>} />
+          <Route path="/offers/:id" element={<Gate any={['proposals']}><OfferView /></Gate>} />
+          <Route path="/reminders" element={<Gate any={['reminders']}><Reminders /></Gate>} />
 
           {/* Профиль/детали сотрудника — доступ контролирует бэкенд (руководитель или сам) */}
           <Route path="/profile/:id" element={<UserDetail />} />

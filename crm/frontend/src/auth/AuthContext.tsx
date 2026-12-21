@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from 'react';
 import { api } from '../api/client';
-import { clearFetchCache } from '../api/hooks';
+import { clearFetchCache, subscribeLive } from '../api/hooks';
 import type { AuthUser } from '../types';
 
 interface AuthCtx {
@@ -31,6 +31,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch(() => setUser(null))
       .finally(() => setLoading(false));
   }, []);
+
+  /*
+   * Доступ меняется на лету (решение владельца): основатель открыл или
+   * закрыл раздел на странице «Роли и доступы» — меню сотрудника обновляется
+   * само, без перезахода. Сервер применяет изменение сразу; здесь только
+   * перечитываем, что открыто, когда меняются сотрудники и когда вкладка
+   * снова становится активной (живой канал мог быть оборван).
+   */
+  const signedIn = !!user;
+  useEffect(() => {
+    if (!signedIn) return;
+    let busy = false;
+    const refresh = () => {
+      if (busy) return;
+      busy = true;
+      api
+        .get<AuthUser>('/auth/me')
+        .then((res) =>
+          setUser((prev) =>
+            prev && JSON.stringify(prev) === JSON.stringify(res.data) ? prev : res.data,
+          ),
+        )
+        // сессия закончилась — выход обработает перехватчик запросов;
+        // сетевой сбой не повод выкидывать человека из CRM
+        .catch(() => {})
+        .finally(() => {
+          busy = false;
+        });
+    };
+    const unsubscribe = subscribeLive('/users', refresh);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      unsubscribe();
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, [signedIn]);
 
   const login = async (login: string, password: string, remember = false) => {
     const res = await api.post<{ user: AuthUser }>('/auth/login', {

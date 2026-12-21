@@ -31,7 +31,8 @@ const ENDPOINTS = [
   ['/brigades', 'ok', 'ok'],
   ['/shift-groups', 'ok', 'ok'],
   ['/payroll/shifts', 'ok', 'ok'],
-  ['/reports', 'ok', 'ok'],
+  // ведомости менеджеру не положены (решение владельца 07.09.2026) — открывает основатель
+  ['/reports', 'ok', 'deny'],
   ['/analytics/summary', 'ok', 'ok'],
   ['/analytics/full', 'ok', 'ok'],
   ['/tariffs', 'ok', 'ok'],

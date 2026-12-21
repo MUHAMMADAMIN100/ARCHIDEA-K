@@ -9,18 +9,16 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { Role } from '@prisma/client';
 import { UsersService } from './users.service';
 import { CreateUserDto, UpdateUserDto } from './dto/create-user.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../common/guards/roles.guard';
-import { Roles } from '../common/decorators/roles.decorator';
+import { Section } from '../common/decorators/section.decorator';
 import {
   CurrentUser,
   AuthUser,
 } from '../common/decorators/current-user.decorator';
 
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard)
 @Controller('users')
 export class UsersController {
   constructor(private service: UsersService) {}
@@ -47,19 +45,23 @@ export class UsersController {
     return this.service.staff();
   }
 
-  @Roles(Role.DIRECTOR)
+  @Section('users')
   @Get()
   findAll() {
     return this.service.findAll();
   }
 
-  @Roles(Role.DIRECTOR)
+  /**
+   * Новый сотрудник. Руководитель с разделом «Сотрудники» добавляет людей
+   * только набором менеджера; роль и доступы выдаёт основатель.
+   */
+  @Section('users')
   @Post()
-  create(@Body() dto: CreateUserDto) {
-    return this.service.create(dto);
+  create(@CurrentUser() user: AuthUser, @Body() dto: CreateUserDto) {
+    return this.service.create(dto, user);
   }
 
-  @Roles(Role.DIRECTOR)
+  @Section('users')
   @Patch(':id/active')
   setActive(
     @CurrentUser() user: AuthUser,
@@ -69,13 +71,13 @@ export class UsersController {
     return this.service.setActive(id, isActive, user);
   }
 
-  @Roles(Role.DIRECTOR)
+  @Section('users')
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user, id);
   }
 
-  @Roles(Role.DIRECTOR)
+  @Section('users')
   @Patch(':id')
   update(
     @CurrentUser() user: AuthUser,
@@ -86,14 +88,14 @@ export class UsersController {
   }
 
   /** История изменений сотрудника (ТЗ 2) */
-  @Roles(Role.DIRECTOR)
+  @Section('users')
   @Get(':id/history')
   history(@Param('id') id: string) {
     return this.service.history(id);
   }
 
   /** Что этот сотрудник менял в системе (ТЗ 2) */
-  @Roles(Role.DIRECTOR)
+  @Section('users')
   @Get(':id/activity')
   activity(@Param('id') id: string) {
     return this.service.activity(id);

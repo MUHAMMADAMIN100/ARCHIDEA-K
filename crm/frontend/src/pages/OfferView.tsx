@@ -23,6 +23,8 @@ import { formatDateTz, formatDateTimeTz } from '../lib/date';
 import { printDocument } from '../lib/print';
 import { ProposalEditModal } from '../components/ProposalEditModal';
 import type { Proposal, ProposalStatus } from '../types';
+import { canEdit, hasSpecial } from '../types';
+import { useAuth } from '../auth/AuthContext';
 
 export function OfferView() {
   const { id } = useParams();
@@ -35,6 +37,9 @@ export function OfferView() {
     { deps: [id] },
   );
   const [editing, setEditing] = useState(false);
+  const { user } = useAuth();
+  // «Смотрит» — КП видно, скачивается и печатается, но не меняется
+  const editable = canEdit(user, 'proposals');
   const receiptRef = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
 
@@ -203,17 +208,20 @@ export function OfferView() {
             Правка КП (ТЗ 9). Сервер умел это с самого начала, а из интерфейса
             было невозможно: ошибся в цифре — заводи предложение заново.
           */}
-          <button onClick={() => setEditing(true)} className="btn-ghost">
-            <Pencil className="h-4 w-4" />
-            Изменить
-          </button>
-          {p.status === 'DRAFT' && (
+          {/* отправленное КП правит только сотрудник с особым правом (как на сервере) */}
+          {editable && (p.status === 'DRAFT' || hasSpecial(user, 'editSentProposals')) && (
+            <button onClick={() => setEditing(true)} className="btn-ghost">
+              <Pencil className="h-4 w-4" />
+              Изменить
+            </button>
+          )}
+          {editable && p.status === 'DRAFT' && (
             <button onClick={markSent} className="btn-primary">
               <Send className="h-4 w-4" />
               Отметить отправленным
             </button>
           )}
-          {p.status === 'SENT' && (
+          {editable && p.status === 'SENT' && (
             <>
               <button
                 onClick={() => changeStatus('ACCEPTED')}
@@ -231,12 +239,14 @@ export function OfferView() {
               </button>
             </>
           )}
-          <button
-            onClick={removeProposal}
-            className="press inline-flex items-center gap-1.5 rounded-xl border border-red-200 px-3 py-2 text-sm font-medium text-red-600 transition hover:bg-red-50"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+          {editable && (
+            <button
+              onClick={removeProposal}
+              className="press inline-flex items-center gap-1.5 rounded-xl border border-red-200 px-3 py-2 text-sm font-medium text-red-600 transition hover:bg-red-50"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </div>
 

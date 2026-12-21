@@ -10,11 +10,11 @@ import {
 } from '@nestjs/common';
 import { ReportsService, ReportInput } from './reports.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { ReportsAccessGuard } from '../common/guards/reports-access.guard';
 import {
   CurrentUser,
   AuthUser,
 } from '../common/decorators/current-user.decorator';
+import { Section } from '../common/decorators/section.decorator';
 
 /**
  * Платёжные ведомости (отчёты менеджеров основателю).
@@ -25,11 +25,11 @@ import {
  * на весь контроллер не нужен: он лишь отбирал у операционного управляющего
  * его же ведомости.
  *
- * ReportsAccessGuard — персональный слой: сотруднику с галочкой «без доступа
- * к финансам» раздел закрыт, но владелец может открыть ему ведомости
- * отдельной галочкой, не открывая книгу доходов компании.
+ * Кому раздел открыт, решает основатель в «Ролях и доступах» (раздел
+ * «Ведомости»): AccessGuard пускает по пометке @Section ниже.
  */
-@UseGuards(JwtAuthGuard, ReportsAccessGuard)
+@UseGuards(JwtAuthGuard)
+@Section('reports')
 @Controller('reports')
 export class ReportsController {
   constructor(private service: ReportsService) {}

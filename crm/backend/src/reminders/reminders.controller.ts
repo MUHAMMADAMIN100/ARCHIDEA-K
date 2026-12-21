@@ -13,13 +13,16 @@ import { RemindersService } from './reminders.service';
 import { CreateReminderDto, ReminderQueryDto, UpdateReminderDto } from './dto/reminder.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
+import { Section } from '../common/decorators/section.decorator';
 
 /** Напоминания перезвонить клиенту (предзаказ) — ТЗ 10.1 */
 @UseGuards(JwtAuthGuard)
+@Section('reminders')
 @Controller('reminders')
 export class RemindersController {
   constructor(private service: RemindersService) {}
 
+  @Section(['reminders', 'calendar', 'dashboard', 'clients'])
   @Get()
   list(@CurrentUser() user: AuthUser, @Query() q: ReminderQueryDto) {
     return this.service.list(user, q);

@@ -11,7 +11,6 @@ import {
 } from '@nestjs/common';
 import { FinanceService } from './finance.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { NoOpsFinanceGuard } from '../common/guards/no-ops-finance.guard';
 import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
 import {
   CreateFinanceEntryDto,
@@ -19,15 +18,17 @@ import {
   ListFinanceEntryDto,
   UpdateFinanceEntryDto,
 } from './dto/finance-entry.dto';
+import { Section } from '../common/decorators/section.decorator';
 
 /**
- * Доходы и расходы (ТЗ 7.1). NoOpsFinanceGuard закрывает раздел от
- * ops-менеджера ещё на уровне маршрута; окончательная проверка (finance:view /
- * finance:manage) — внутри сервиса, там же, где решается доступ обычного
- * менеджера (у него этих прав нет вовсе).
+ * Доходы и расходы (ТЗ 7.1). Раздел «Доходы, расходы и деньги компании»
+ * в «Ролях и доступах»: AccessGuard пускает по пометке @Section, а сервис ещё
+ * раз сверяет право (finance:view / finance:manage) — там же, где решается,
+ * что именно показать.
  */
+@Section('finance')
 @Controller('finance')
-@UseGuards(JwtAuthGuard, NoOpsFinanceGuard)
+@UseGuards(JwtAuthGuard)
 export class FinanceController {
   constructor(private service: FinanceService) {}
 

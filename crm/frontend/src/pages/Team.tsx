@@ -19,7 +19,7 @@ import { PhoneInput } from '../components/ContactFields';
 import { formatPhone, sanitizePersonName } from '../lib/contact';
 import { useDialog } from '../components/Dialog';
 import { useAuth } from '../auth/AuthContext';
-import { userSeesFinance } from '../types';
+import { canEdit, canView, hasSpecial, userSeesAll } from '../types';
 import { Skeleton, PageHeader, Modal, EmptyState, Badge } from '../components/ui';
 import { DrillValue, DetailModal, DetailStats, DetailTable } from '../components/Drilldown';
 import {
@@ -36,7 +36,10 @@ export function Team() {
   const backgroundSave = useBackgroundSave();
   const dialog = useDialog();
   const { user } = useAuth();
-  const isDirector = user?.role === 'DIRECTOR';
+  // полный список сотрудников — тем, кому открыт раздел «Сотрудники»
+  const isDirector = canView(user, 'users');
+  // чужой профиль открывается так же, как на сервере (seesProfile)
+  const seesProfiles = isDirector || userSeesAll(user);
   /*
    * Ставки клинеров видит каждый сотрудник (решение владельца): по ним он
    * составляет платёжную ведомость. МЕНЯТЬ ставку вправе только руководитель —
@@ -117,7 +120,10 @@ export function Team() {
    * записи, а поправить это из приложения было нельзя. Меняет старшего в
    * бригаде руководитель или управляющий — то же самое проверяет сервер.
    */
-  const canSetLeader = user?.role === 'DIRECTOR' || user?.role === 'SUPERVISOR';
+  // «Смотрит» — состав виден, но клинеров не добавить, не изменить, не удалить
+  const editable = canEdit(user, 'team');
+  // бригадира назначает тот, у кого особое право (страница «Роли и доступы»)
+  const canSetLeader = editable && hasSpecial(user, 'cleanerRates');
 
   const makeLeader = async (b: Brigade, c: Cleaner) => {
     const ok = await dialog.confirm({
@@ -253,10 +259,12 @@ export function Team() {
       <PageHeader
         title="Команда"
         action={
-          <button onClick={() => setAddToBrigade('open')} className="btn-primary">
-            <Plus className="h-4 w-4" />
-            Добавить клинера
-          </button>
+          editable ? (
+            <button onClick={() => setAddToBrigade('open')} className="btn-primary">
+              <Plus className="h-4 w-4" />
+              Добавить клинера
+            </button>
+          ) : undefined
         }
       />
 
@@ -271,7 +279,7 @@ export function Team() {
               <StaffCard
                 key={m.id}
                 person={m}
-                canOpenProfile={isDirector || m.id === user?.id}
+                canOpenProfile={seesProfiles || m.id === user?.id}
                 onDuties={() =>
                   setDutyPerson({
                     name: m.fullName,
@@ -318,13 +326,15 @@ export function Team() {
                     {b.leader?.fullName ?? 'не назначен'}
                   </div>
                 </div>
-                <button
-                  onClick={() => setAddToBrigade(b.id)}
-                  className="press rounded-lg p-2 text-navy-600 transition hover:bg-navy-50 hover:text-navy-700"
-                  title="Добавить в бригаду"
-                >
-                  <Plus className="h-4 w-4" />
-                </button>
+                {editable && (
+                  <button
+                    onClick={() => setAddToBrigade(b.id)}
+                    className="press rounded-lg p-2 text-navy-600 transition hover:bg-navy-50 hover:text-navy-700"
+                    title="Добавить в бригаду"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -414,20 +424,24 @@ export function Team() {
                             <Star className="h-4 w-4" />
                           </button>
                         )}
-                        <button
-                          onClick={() => setEditCleaner(c as Cleaner)}
-                          className="press shrink-0 rounded-lg p-1.5 text-navy-600 hover:bg-navy-50 hover:text-navy-700"
-                          title="Редактировать"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => removeCleaner(c as Cleaner)}
-                          className="press shrink-0 rounded-lg p-1.5 text-navy-600 hover:bg-red-50 hover:text-red-600"
-                          title="Удалить"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        {editable && (
+                          <>
+                            <button
+                              onClick={() => setEditCleaner(c as Cleaner)}
+                              className="press shrink-0 rounded-lg p-1.5 text-navy-600 hover:bg-navy-50 hover:text-navy-700"
+                              title="Редактировать"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              onClick={() => removeCleaner(c as Cleaner)}
+                              className="press shrink-0 rounded-lg p-1.5 text-navy-600 hover:bg-red-50 hover:text-red-600"
+                              title="Удалить"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     );
                   })}
@@ -467,18 +481,22 @@ export function Team() {
                     {c.rate} с/смена
                   </span>
                 )}
+                {editable && (
                 <button
                   onClick={() => setEditCleaner(c)}
                   className="press rounded-lg p-1.5 text-navy-600 hover:bg-navy-50 hover:text-navy-700"
                 >
                   <Pencil className="h-4 w-4" />
                 </button>
+                )}
+                {editable && (
                 <button
                   onClick={() => removeCleaner(c)}
                   className="press rounded-lg p-1.5 text-navy-600 hover:bg-red-50 hover:text-red-600"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
+                )}
               </div>
             ))}
           </div>
@@ -815,7 +833,7 @@ function CleanerModal({
    * запрос ушёл бы с чужой зарплатой — сервер ответил бы 403, а на вид
    * «сохранение просто не работает».
    */
-  const canEditRate = userSeesFinance(user);
+  const canEditRate = hasSpecial(user, 'cleanerRates');
   const [fullName, setFullName] = useState(cleaner?.fullName ?? '');
   const [phone, setPhone] = useState(cleaner?.phone ?? '');
   const [rate, setRate] = useState(String(cleaner?.rate ?? 230));

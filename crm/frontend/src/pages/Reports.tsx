@@ -20,6 +20,7 @@ import {
 } from '../lib/labels';
 import { formatDateTz } from '../lib/date';
 import type { Report, ReportStatus } from '../types';
+import { canEdit, userSeesFinance } from '../types';
 
 /** Сумма выплат работникам по ведомости */
 export function workersTotal(r: Report): number {
@@ -37,7 +38,8 @@ export function expensesTotal(r: Report): number {
 export function Reports() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const isDirector = user?.role === 'DIRECTOR';
+  // ведомости всей компании видит тот, кому открыты деньги (как на сервере)
+  const isDirector = userSeesFinance(user);
   const { data, loading } = useFetch<Report[]>('/reports', { pollMs: 20000 });
   const [drill, setDrill] = useState<{ report: Report; tab: ReportDetailTab } | null>(null);
   /*
@@ -60,10 +62,12 @@ export function Reports() {
       <PageHeader
         title="Отчёты"
         action={
-          <button onClick={() => navigate('/reports/new')} className="btn-primary">
-            <Plus className="h-4 w-4" />
-            Новый отчёт
-          </button>
+          canEdit(user, 'reports') ? (
+            <button onClick={() => navigate('/reports/new')} className="btn-primary">
+              <Plus className="h-4 w-4" />
+              Новый отчёт
+            </button>
+          ) : undefined
         }
       />
 

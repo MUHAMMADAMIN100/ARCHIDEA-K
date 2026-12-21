@@ -20,12 +20,16 @@ import {
   CurrentUser,
   AuthUser,
 } from '../common/decorators/current-user.decorator';
+import { Section } from '../common/decorators/section.decorator';
+import { CLIENT_READERS } from '../common/section-groups';
 
 @UseGuards(JwtAuthGuard)
+@Section(['clients', 'funnel'])
 @Controller('clients')
 export class ClientsController {
   constructor(private service: ClientsService) {}
 
+  @Section(CLIENT_READERS)
   @Get()
   list(
     @CurrentUser() user: AuthUser,
@@ -56,12 +60,14 @@ export class ClientsController {
    * что менеджеры вписали сами. Список общий на компанию — иначе одно и то
    * же состояние называлось бы у каждого по-своему.
    */
+  @Section(CLIENT_READERS)
   @Get('interest-levels')
   interestLevels() {
     return this.service.interestLevels();
   }
 
   /** Перезвоны за период — отметки «позвонить» в календаре */
+  @Section(['calendar', 'clients', 'dashboard', 'reminders'])
   @Get('callbacks')
   callbacks(
     @CurrentUser() user: AuthUser,
@@ -71,6 +77,7 @@ export class ClientsController {
     return this.service.callbacks(user, from, to);
   }
 
+  @Section('clients')
   @Get('export')
   @Header('Content-Type', 'text/csv; charset=utf-8')
   async export(@CurrentUser() user: AuthUser, @Res() res: Response) {
@@ -80,6 +87,7 @@ export class ClientsController {
     res.send('﻿' + csv);
   }
 
+  @Section(CLIENT_READERS)
   @Get(':id')
   getOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.getOne(user, id);
@@ -100,6 +108,9 @@ export class ClientsController {
   }
 
   /** Удаление переносит клиента и его заказы в корзину (ТЗ 6) */
+  // удалить клиента — только «Клиенты» на «Работает»: воронка даёт заводить
+  // и править клиентов по ходу заказа, но не удалять базу
+  @Section('clients')
   @Delete(':id')
   remove(
     @CurrentUser() user: AuthUser,
@@ -110,6 +121,7 @@ export class ClientsController {
   }
 
   /** История изменений клиента (ТЗ 2) */
+  @Section(['clients', 'funnel', 'history'])
   @Get(':id/history')
   history(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.history(user, id);

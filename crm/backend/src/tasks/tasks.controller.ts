@@ -15,12 +15,15 @@ import {
   CurrentUser,
   AuthUser,
 } from '../common/decorators/current-user.decorator';
+import { Section } from '../common/decorators/section.decorator';
 
 @UseGuards(JwtAuthGuard)
+@Section('tasks')
 @Controller('tasks')
 export class TasksController {
   constructor(private service: TasksService) {}
 
+  @Section(['tasks', 'calendar', 'dashboard'])
   @Get()
   list(@CurrentUser() user: AuthUser) {
     return this.service.list(user);

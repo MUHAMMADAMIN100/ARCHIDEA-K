@@ -10,17 +10,16 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
-import { Role } from '@prisma/client';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { Public } from '../common/decorators/public.decorator';
-import { Roles } from '../common/decorators/roles.decorator';
+import { Section } from '../common/decorators/section.decorator';
+import { publicUser } from './auth-user';
 import {
   CurrentUser,
   AuthUser,
 } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../common/guards/roles.guard';
 
 const COOKIE_NAME = 'access_token';
 
@@ -125,12 +124,12 @@ export class AuthController {
         maxAge: fresh.maxAge,
       });
     }
-    return user;
+    return publicUser(user);
   }
 
-  /** Журнал входов и попыток подбора — только руководителю */
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.DIRECTOR)
+  /** Журнал входов и попыток подбора — раздел «Безопасность» */
+  @UseGuards(JwtAuthGuard)
+  @Section('security')
   @Get('login-attempts')
   attempts(@Query('limit') limit?: string) {
     return this.auth.loginAttempts(Number(limit) || 100);

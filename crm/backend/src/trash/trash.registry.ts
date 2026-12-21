@@ -75,7 +75,7 @@ export interface TrashEntry {
   entity: AuditEntity;
   /** Человеческая метка раздела */
   label: string;
-  /** Финансовый раздел — скрывается от ops-менеджера (NoOpsFinanceGuard) */
+  /** Финансовый раздел — виден только тем, кому открыт раздел «Финансы» */
   financial: boolean;
   /** Заголовок строки в списке корзины */
   title(row: any): string;

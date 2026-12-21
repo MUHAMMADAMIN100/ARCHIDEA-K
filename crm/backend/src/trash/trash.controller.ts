@@ -14,8 +14,10 @@ import { TrashListQueryDto, TrashPurgeQueryDto } from './dto/trash-query.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
 import { can } from '../common/permissions';
+import { Section } from '../common/decorators/section.decorator';
 
 /** Корзина и архив (ТЗ 1.3 / 6) */
+@Section('trash')
 @Controller('trash')
 @UseGuards(JwtAuthGuard)
 export class TrashController {
@@ -29,7 +31,7 @@ export class TrashController {
 
   private requirePurge(user: AuthUser) {
     if (!can(user, 'trash:purge')) {
-      throw new ForbiddenException('Безвозвратное удаление доступно только руководителю');
+      throw new ForbiddenException('Удалять из корзины навсегда может сотрудник с этим особым правом');
     }
   }
 
@@ -58,7 +60,12 @@ export class TrashController {
     return this.service.restore(user, assertTrashType(typeParam), id);
   }
 
-  /** Безвозвратное удаление одной записи — только директор */
+  /**
+   * Безвозвратное удаление — по особому праву «Удаляет из корзины навсегда».
+   * Хватает положения «Смотрит»: возвращать записи (это «Работает») для
+   * этого не нужно.
+   */
+  @Section('trash', 'view')
   @Delete(':type/:id')
   purgeOne(
     @CurrentUser() user: AuthUser,
@@ -70,6 +77,7 @@ export class TrashController {
   }
 
   /** Полная очистка корзины (по типу и/или сроку) — только директор, требует confirm=true */
+  @Section('trash', 'view')
   @Delete()
   purgeMany(@CurrentUser() user: AuthUser, @Query() q: TrashPurgeQueryDto) {
     this.requirePurge(user);

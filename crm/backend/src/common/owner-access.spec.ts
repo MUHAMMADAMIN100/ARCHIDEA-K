@@ -45,8 +45,19 @@ describe('отчёт компании в Excel', () => {
     expect(canExportCompany(undefined)).toBe(false);
   });
 
-  it('недоступен, если основателю закрыты финансы: в отчёте одни деньги', () => {
-    expect(canExportCompany(user({ isOwner: true, noFinance: true }))).toBe(false);
+  /*
+   * С «Ролями и доступами» доступ основателя всегда полный (решение владельца
+   * 21.12.2026): старая галочка «без доступа к финансам» и сохранённый доступ
+   * его не урезают — иначе основатель мог бы случайно закрыть себе CRM, и
+   * открыть обратно было бы некому.
+   */
+  it('основателю финансы не закрыть — ни старой галочкой, ни доступом', () => {
+    expect(canExportCompany(user({ isOwner: true, noFinance: true }))).toBe(true);
+    expect(
+      canExportCompany(
+        user({ isOwner: true, access: { sections: { finance: 'none' }, special: {} } }),
+      ),
+    ).toBe(true);
   });
 });
 

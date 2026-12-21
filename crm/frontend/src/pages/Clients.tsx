@@ -39,7 +39,7 @@ import { TimePicker } from '../components/TimePicker';
 import { tempId, nowISO, isTempId } from '../lib/util';
 import { isValidPhone } from '../lib/contact';
 import { NameInput, PhoneInput } from '../components/ContactFields';
-import { userSeesWholeBase } from '../types';
+import { canEdit, userSeesWholeBase } from '../types';
 import type {
   BoardColumn,
   CleaningType,
@@ -391,15 +391,17 @@ export function Clients() {
               <Download className="h-5 w-5 sm:h-4 sm:w-4" />
               <span className="hidden sm:inline">Экспорт</span>
             </button>
-            <button
-              onClick={() => setShowAdd(true)}
-              className="btn-primary h-10 w-10 p-0 sm:h-auto sm:w-auto sm:px-3.5 sm:py-2"
-              aria-label="Добавить клиента"
-              title="Добавить клиента"
-            >
-              <Plus className="h-5 w-5 sm:h-4 sm:w-4" />
-              <span className="hidden sm:inline">Добавить</span>
-            </button>
+            {canEdit(user, 'clients') && (
+              <button
+                onClick={() => setShowAdd(true)}
+                className="btn-primary h-10 w-10 p-0 sm:h-auto sm:w-auto sm:px-3.5 sm:py-2"
+                aria-label="Добавить клиента"
+                title="Добавить клиента"
+              >
+                <Plus className="h-5 w-5 sm:h-4 sm:w-4" />
+                <span className="hidden sm:inline">Добавить</span>
+              </button>
+            )}
           </div>
         }
       />

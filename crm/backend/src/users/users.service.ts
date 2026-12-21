@@ -13,7 +13,16 @@ import {
   seesAll,
 } from '../common/decorators/current-user.decorator';
 import { NOT_DELETED, softDeleteData } from '../common/soft-delete';
-import { canEditAccount } from '../common/permissions';
+import { ROLE_TITLE, canEditAccount, canManageAccess, canView } from '../common/permissions';
+import {
+  Access,
+  ROLE_PRESETS,
+  computeAccess,
+  copyAccess,
+  meets,
+  SECTION_KEYS,
+  SPECIAL_KEYS,
+} from '../common/access';
 import { momentRange } from '../common/time/dushanbe';
 import { CreateUserDto } from './dto/create-user.dto';
 
@@ -63,6 +72,14 @@ export class UsersService {
     private prisma: PrismaService,
     private audit: AuditService,
   ) {}
+
+  /**
+   * Чужой профиль видит тот, кому основатель открыл «Сотрудников» или дал
+   * особое право «Видит работу всех сотрудников». Свой — каждый.
+   */
+  private seesProfile(requester: AuthUser, id: string): boolean {
+    return requester.id === id || seesAll(requester) || canView(requester, 'users');
+  }
 
   findAll() {
     return this.prisma.user.findMany({
@@ -135,30 +152,75 @@ export class UsersService {
     });
   }
 
-  async create(dto: CreateUserDto & { canManageOps?: boolean }) {
+  /**
+   * Новый сотрудник.
+   *
+   * Роль выбирает только основатель (решение владельца). Любой другой, кому
+   * открыт раздел «Сотрудники», добавляет человека набором менеджера: иначе
+   * можно было бы завести себе вторую учётку руководителя и войти под ней.
+   *
+   * Доступ сохраняется сразу явным набором роли — без приёма заявок с сайта:
+   * его включает основатель, когда человек готов их брать.
+   */
+  async create(dto: CreateUserDto, actor?: AuthUser) {
     const login = dto.login.trim().toLowerCase();
     const exists = await this.prisma.user.findUnique({ where: { login } });
     if (exists) throw new BadRequestException('Логин уже занят');
 
+    const role = canManageAccess(actor) ? (dto.role ?? Role.MANAGER) : Role.MANAGER;
+    const access = copyAccess(ROLE_PRESETS[role]);
+
     const passwordHash = await AuthService.hashPassword(dto.password);
-    return this.prisma.user.create({
+    const created = await this.prisma.user.create({
       data: {
         login,
         passwordHash,
         fullName: dto.fullName,
-        role: dto.role ?? Role.MANAGER,
+        role,
         phone: dto.phone,
-        canManageOps: dto.canManageOps ?? false,
-        noFinance: dto.noFinance ?? false,
-        canSeeReports: dto.canSeeReports ?? false,
+        acceptsLeads: false,
+        access: access as unknown as object,
       },
       select: SAFE_SELECT,
     });
+
+    await this.audit.log(this.prisma, {
+      user: actor ?? null,
+      entity: 'USER',
+      entityId: created.id,
+      entityTitle: created.fullName,
+      action: AuditAction.CREATE,
+      summary: `Добавлен сотрудник: ${created.login}, роль «${ROLE_TITLE[role]}»`,
+    });
+    return created;
+  }
+
+  /**
+   * Не сильнее ли этот сотрудник того, кто его правит.
+   *
+   * Сменить пароль или логин — значит суметь войти под человеком. Поэтому
+   * делать это (и отключать) можно только тем, у кого доступа не больше,
+   * чем у правящего: иначе руководитель без денег сменил бы пароль коллеге
+   * с деньгами и вошёл бы под ним. Основателя это не касается.
+   */
+  private assertNotStronger(actor: AuthUser | undefined, target: Parameters<typeof computeAccess>[0]) {
+    if (canManageAccess(actor)) return;
+    const mine: Access | null = actor ? computeAccess(actor) : null;
+    const theirs = computeAccess(target);
+    const weaker =
+      !!mine &&
+      SECTION_KEYS.every((k) => meets(mine.sections[k], theirs.sections[k])) &&
+      SPECIAL_KEYS.every((k) => k === 'acceptsLeads' || !theirs.special[k] || mine.special[k]);
+    if (!weaker) {
+      throw new ForbiddenException(
+        'У этого сотрудника доступа больше, чем у вас: сменить ему пароль, логин или отключить его может только основатель',
+      );
+    }
   }
 
   /** Карточка сотрудника + статистика. Доступ: руководитель или сам сотрудник. */
   async getOne(requester: AuthUser, id: string) {
-    if (!seesAll(requester) && requester.id !== id) {
+    if (!this.seesProfile(requester, id)) {
       throw new ForbiddenException('Нет доступа к этому профилю');
     }
     const user = await this.prisma.user.findUnique({
@@ -201,7 +263,7 @@ export class UsersService {
     id: string,
     type: string,
   ): Promise<{ id: string; primary: string; secondary: string }[]> {
-    if (!seesAll(requester) && requester.id !== id) {
+    if (!this.seesProfile(requester, id)) {
       throw new ForbiddenException('Нет доступа');
     }
     const activeStages: FunnelStage[] = [
@@ -277,7 +339,7 @@ export class UsersService {
     from?: string,
     to?: string,
   ) {
-    if (!seesAll(requester) && requester.id !== id) {
+    if (!this.seesProfile(requester, id)) {
       throw new ForbiddenException('Нет доступа к этому профилю');
     }
     const range = momentRange(from, to);
@@ -392,6 +454,38 @@ export class UsersService {
     if (!exists) throw new NotFoundException('Сотрудник не найден');
     this.assertCanEditAccount(actor, exists);
 
+    /*
+     * Роль и доступы меняются только на странице «Роли и доступы» и только
+     * основателем. Здесь их больше не принимаем: старые галочки при
+     * сохранённом доступе ничего бы не меняли и только сбивали с толку.
+     * Совпадающее значение (форма прислала как было) просто пропускаем.
+     */
+    const accessFields = [
+      'role',
+      'canManageOps',
+      'canManageTasks',
+      'canSeeTrash',
+      'noFinance',
+      'canSeeReports',
+      'acceptsLeads',
+    ] as const;
+    for (const f of accessFields) {
+      if (dto[f] !== undefined && dto[f] !== exists[f]) {
+        throw new ForbiddenException(
+          'Роль и доступы меняет основатель на странице «Роли и доступы»',
+        );
+      }
+      delete dto[f];
+    }
+    if (dto.login !== undefined || dto.password || dto.isActive !== undefined) {
+      const changesLogin =
+        dto.login !== undefined && dto.login.trim().toLowerCase() !== exists.login;
+      const changesActive = dto.isActive !== undefined && dto.isActive !== exists.isActive;
+      if (changesLogin || dto.password || changesActive) {
+        this.assertNotStronger(actor, exists);
+      }
+    }
+
     const data: any = {};
     if (dto.fullName !== undefined) data.fullName = dto.fullName;
     if (dto.phone !== undefined) data.phone = dto.phone || null;
@@ -487,6 +581,7 @@ export class UsersService {
     });
     if (!user) throw new NotFoundException('Пользователь не найден');
     this.assertCanEditAccount(actor, user);
+    if (user.isActive !== isActive) this.assertNotStronger(actor, user);
     const after = await this.prisma.user.update({
       where: { id },
       data: { isActive },

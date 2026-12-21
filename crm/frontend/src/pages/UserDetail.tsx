@@ -36,7 +36,7 @@ import { formatDate, formatPrice, STAGE_LABEL, STAGE_COLOR } from '../lib/labels
 import { monthRange } from '../lib/date';
 import { Period, PeriodFilter, StatCard } from '../components/common';
 import { DetailModal, DetailTable } from '../components/Drilldown';
-import { userCanEditAccount } from '../types';
+import { ROLE_TITLE, canEdit, userCanEditAccount, userManagesAccess } from '../types';
 import type { Role } from '../types';
 import { formatPhone } from '../lib/contact';
 
@@ -49,11 +49,6 @@ interface UserDetailData {
   position?: string | null;
   duties?: string | null;
   mainTask?: string | null;
-  canManageOps?: boolean;
-  canManageTasks?: boolean;
-  canSeeTrash?: boolean;
-  noFinance?: boolean;
-  canSeeReports?: boolean;
   /** основатель — его аккаунт меняет только он сам */
   isOwner?: boolean;
   isActive: boolean;
@@ -92,12 +87,6 @@ export function UserDetail() {
     position: string;
     duties: string;
     mainTask: string;
-    role: Role;
-    canManageOps: boolean;
-    canManageTasks: boolean;
-    canSeeTrash: boolean;
-    noFinance: boolean;
-    canSeeReports: boolean;
     isActive: boolean;
     password?: string;
   }) => {
@@ -112,12 +101,6 @@ export function UserDetail() {
             position: payload.position,
             duties: payload.duties,
             mainTask: payload.mainTask,
-            role: payload.role,
-            canManageOps: payload.canManageOps,
-            canManageTasks: payload.canManageTasks,
-            canSeeTrash: payload.canSeeTrash,
-            noFinance: payload.noFinance,
-            canSeeReports: payload.canSeeReports,
             isActive: payload.isActive,
           }
         : d,
@@ -223,7 +206,7 @@ export function UserDetail() {
                     : 'bg-blue-100 text-blue-700'
                 }
               >
-                {isDirector ? 'Руководитель' : 'Менеджер'}
+                {data.isOwner ? 'Основатель' : ROLE_TITLE[data.role]}
               </Badge>
               <Badge
                 className={
@@ -236,12 +219,12 @@ export function UserDetail() {
               </Badge>
             </div>
           </div>
-          {viewer?.role === 'DIRECTOR' && !userCanEditAccount(viewer, data) && (
+          {canEdit(viewer, 'users') && !userCanEditAccount(viewer, data) && (
             <p className="max-w-[16rem] self-start text-sm text-navy-600">
               Аккаунт основателя может менять только сам основатель
             </p>
           )}
-          {viewer?.role === 'DIRECTOR' && userCanEditAccount(viewer, data) && (
+          {canEdit(viewer, 'users') && userCanEditAccount(viewer, data) && (
             <button
               onClick={() => setShowEdit(true)}
               className="press inline-flex items-center gap-1.5 self-start rounded-xl border border-navy-200 px-3 py-2 text-sm font-medium text-navy-700 transition hover:bg-navy-50"
@@ -399,30 +382,19 @@ function EditUserModal({
     position: string;
     duties: string;
     mainTask: string;
-    role: Role;
-    canManageOps: boolean;
-    canManageTasks: boolean;
-    canSeeTrash: boolean;
-    noFinance: boolean;
-    canSeeReports: boolean;
     isActive: boolean;
     password?: string;
   }) => void;
 }) {
   const toast = useToast();
+  const navigate = useNavigate();
+  const { user: viewer } = useAuth();
   const [fullName, setFullName] = useState(user.fullName);
   const [login, setLogin] = useState(user.login);
   const [phone, setPhone] = useState(user.phone ?? '');
   const [position, setPosition] = useState(user.position ?? '');
   const [duties, setDuties] = useState(user.duties ?? '');
   const [mainTask, setMainTask] = useState(user.mainTask ?? '');
-  const [role, setRole] = useState<Role>(user.role);
-  const [canManageOps, setCanManageOps] = useState(!!user.canManageOps);
-  // ТЗ 1.2 — личный доступ к модулю задач (у Ироды)
-  const [canManageTasks, setCanManageTasks] = useState(!!user.canManageTasks);
-  const [canSeeTrash, setCanSeeTrash] = useState(!!user.canSeeTrash);
-  const [noFinance, setNoFinance] = useState(!!user.noFinance);
-  const [canSeeReports, setCanSeeReports] = useState(!!user.canSeeReports);
   const [isActive, setIsActive] = useState(user.isActive);
   const [password, setPassword] = useState('');
 
@@ -435,15 +407,6 @@ function EditUserModal({
       position,
       duties,
       mainTask,
-      role,
-      canManageOps,
-      canManageTasks,
-      canSeeTrash,
-      // запрет на финансы имеет смысл только у руководителя: у менеджера
-      // денег и так нет, и хранить у него взведённый флаг незачем
-      noFinance: role === 'DIRECTOR' ? noFinance : false,
-      // галочка имеет смысл только при запрете: без него ведомости и так открыты
-      canSeeReports: role === 'DIRECTOR' && noFinance ? canSeeReports : false,
       isActive,
       ...(password ? { password } : {}),
     });
@@ -490,11 +453,9 @@ function EditUserModal({
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="label">Роль</label>
-            <select className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
-              <option value="MANAGER">Менеджер</option>
-              <option value="SUPERVISOR">Управляющий</option>
-              <option value="DIRECTOR">Руководитель</option>
-            </select>
+            <div className="input flex items-center bg-navy-50 text-navy-700">
+              {user.isOwner ? 'Основатель' : ROLE_TITLE[user.role]}
+            </div>
           </div>
           <div>
             <label className="label">Статус</label>
@@ -509,132 +470,31 @@ function EditUserModal({
           </div>
         </div>
 
-        {/* У управляющего галочек нет: роль сама открывает всё, кроме денег
-            и доступов. Поясняем прямо в карточке, чтобы не гадать, чего не
-            хватает и почему переключатели пропали. */}
-        {role === 'SUPERVISOR' && (
-          <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 px-3 py-2.5 text-sm text-navy-800">
-            <span className="font-medium">Что открыто управляющему</span>
-            <span className="mt-0.5 block text-xs text-navy-600">
-              Воронка и клиенты всей компании, задачи, команда, смены и выезды,
-              услуги и цены, чек-листы, КП, аналитика и платёжные ведомости.
-              Закрыты доходы и расходы, премии, сотрудники и корзина —
-              отдельных галочек для этого не нужно.
-            </span>
-          </div>
-        )}
-
-        {/* Общая база — только для менеджеров (руководитель и так видит всё).
-            Разделы менеджеру открыты и без этого флага; он расширяет именно
-            ОБЛАСТЬ ДАННЫХ: свои клиенты и заказы → вся компания. */}
-        {role === 'MANAGER' && (
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-navy-100 bg-navy-50/50 px-3 py-2.5">
-            <input
-              type="checkbox"
-              checked={canManageOps}
-              onChange={(e) => setCanManageOps(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-navy-500"
-            />
-            <span className="text-sm text-navy-800">
-              <span className="font-medium">Видит базу всей компании</span>
-              <span className="mt-0.5 block text-xs text-navy-600">
-                Без флага сотрудник работает во всех разделах, но видит только
-                своих клиентов и свои заказы. С флагом — чужие тоже, плюс задачи
-                всей компании. Доходы, расходы и выплаты остаются закрыты.
-              </span>
-            </span>
-          </label>
-        )}
-
-        {/* Полный доступ к задачам — отдельно от расширенного доступа:
-            нужен сотруднику, который ведёт задачи всей компании, но
-            во всём остальном остаётся обычным менеджером (ТЗ 1.2) */}
-        {role === 'MANAGER' && (
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-navy-100 bg-navy-50/50 px-3 py-2.5">
-            <input
-              type="checkbox"
-              checked={canManageTasks}
-              onChange={(e) => setCanManageTasks(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-navy-500"
-            />
-            <span className="text-sm text-navy-800">
-              <span className="font-medium">Полный доступ к задачам</span>
-              <span className="mt-0.5 block text-xs text-navy-600">
-                Видит, ставит, назначает и контролирует задачи всей компании,
-                включая календарь. На доступ к клиентам, заказам и финансам
-                не влияет.
-              </span>
-            </span>
-          </label>
-        )}
-
-        {/* Корзина — только руководителю и только с этим флагом: руководителей
-            несколько, а разбирать удалённое доверено конкретным людям.
-            Менеджерам раздел закрыт целиком, поэтому им флаг не показываем. */}
-        {role === 'DIRECTOR' && (
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-navy-100 bg-navy-50/50 px-3 py-2.5">
-            <input
-              type="checkbox"
-              checked={canSeeTrash}
-              onChange={(e) => setCanSeeTrash(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-navy-500"
-            />
-            <span className="text-sm text-navy-800">
-              <span className="font-medium">Доступ к корзине</span>
-              <span className="mt-0.5 block text-xs text-navy-600">
-                Видит удалённые записи, возвращает их и очищает безвозвратно.
-                Раздел доступен только руководителям.
-              </span>
-            </span>
-          </label>
-        )}
-
-        {/* Персональный запрет на финансы — сильнее роли. Показываем только
-            руководителю: у менеджера денег и так нет, галочка ничего не
-            изменит и только запутает. */}
-        {role === 'DIRECTOR' && (
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2.5">
-            <input
-              type="checkbox"
-              checked={noFinance}
-              onChange={(e) => setNoFinance(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-amber-600"
-            />
-            <span className="text-sm text-navy-800">
-              <span className="font-medium">Без доступа к финансам</span>
-              <span className="mt-0.5 block text-xs text-navy-600">
-                Сохраняет управление людьми, услугами и операциями, но не видит
-                доходов и расходов, выплат, премий и выручки — ни в меню, ни по
-                прямой ссылке. Активные сессии сотрудника при этом сбрасываются.
-              </span>
-            </span>
-          </label>
-        )}
-
         {/*
-          Ведомости — исключение из запрета на финансы: это рабочий документ
-          (бригада, объект, выплаты за смену), а не книга доходов компании.
-          Галочку показываем только когда запрет стоит: без него ведомости
-          и так открыты, и лишний переключатель только сбивал бы с толку.
+          Роль и доступы больше не правятся здесь галочками (решение владельца
+          21.12.2026): их раздаёт основатель на странице «Роли и доступы» —
+          там видно все разделы CRM сразу, а не четыре флага.
         */}
-        {role === 'DIRECTOR' && noFinance && (
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2.5">
-            <input
-              type="checkbox"
-              checked={canSeeReports}
-              onChange={(e) => setCanSeeReports(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-emerald-600"
-            />
-            <span className="text-sm text-navy-800">
-              <span className="font-medium">Но ведомости — открыть</span>
-              <span className="mt-0.5 block text-xs text-navy-600">
-                Раздел «Ведомости» будет доступен: сотрудник составляет их и
-                правит. Доходы, расходы и прибыль компании при этом
-                по-прежнему закрыты.
-              </span>
-            </span>
-          </label>
-        )}
+        <div className="rounded-xl border border-navy-100 bg-navy-50/60 px-3 py-2.5 text-sm text-navy-800">
+          <span className="font-medium">Роль и доступ к разделам</span>
+          <span className="mt-0.5 block text-xs text-navy-600">
+            {userManagesAccess(viewer)
+              ? 'Меняются на странице «Роли и доступы»: там все разделы CRM и особые права.'
+              : 'Их выдаёт основатель на странице «Роли и доступы».'}
+          </span>
+          {userManagesAccess(viewer) && !user.isOwner && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                navigate('/access');
+              }}
+              className="mt-2 text-xs font-semibold text-brand-600 hover:text-brand-700"
+            >
+              Открыть «Роли и доступы» →
+            </button>
+          )}
+        </div>
 
         <div>
           <label className="label">Новый пароль (необязательно)</label>

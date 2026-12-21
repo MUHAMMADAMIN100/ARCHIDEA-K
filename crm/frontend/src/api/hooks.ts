@@ -281,7 +281,7 @@ const RESOURCE_URLS: Record<string, string[]> = {
   reminders: ['/reminders'],
   checklists: ['/checklists', '/orders'],
   tariffs: ['/tariffs'],
-  users: ['/users'],
+  users: ['/users', '/access'],
   cleaners: ['/cleaners', '/brigades'],
   brigades: ['/brigades', '/cleaners'],
   notifications: ['/notifications'],

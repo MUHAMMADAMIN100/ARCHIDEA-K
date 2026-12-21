@@ -51,7 +51,7 @@ import {
 } from '../lib/labels';
 import { formatDateTz, formatDateTimeTz, monthRange, shiftMonth, todayISO } from '../lib/date';
 import { tempId, withRetry } from '../lib/util';
-import { userManagesOps, userSeesFinance } from '../types';
+import { canEdit, userSeesFinance } from '../types';
 import type {
   Brigade,
   Cleaner,
@@ -69,8 +69,8 @@ type ShiftsTab = 'visits' | 'payroll' | 'fines';
 
 export function Shifts() {
   const { user } = useAuth();
-  // выезды ведёт любой сотрудник: бригада и адрес — операционные данные
-  const canManageVisits = userManagesOps(user);
+  // выезды ведёт тот, у кого «Смены и выезды» на «Работает»; «Смотрит» — только видит
+  const canManageVisits = canEdit(user, 'shifts');
   const [tab, setTab] = useState<ShiftsTab>('visits');
 
   /*
@@ -106,7 +106,7 @@ export function Shifts() {
 
       {tab === 'visits' && <ShiftGroupsSection canManage={canManageVisits} />}
       {tab === 'payroll' && showMoney && <PayrollSummarySection />}
-      {tab === 'fines' && showMoney && <FinesSection />}
+      {tab === 'fines' && showMoney && <FinesSection canManage={canManageVisits} />}
     </div>
   );
 }
@@ -1489,7 +1489,7 @@ function PayrollBreakdownModal({
 //  Вкладка «Штрафы»
 // ═══════════════════════════════════════════════════════════
 
-function FinesSection() {
+function FinesSection({ canManage }: { canManage: boolean }) {
   const toast = useToast();
   const backgroundSave = useBackgroundSave();
   const dialog = useDialog();
@@ -1563,13 +1563,15 @@ function FinesSection() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <PeriodFilter value={period} onChange={setPeriod} showMonthArrows />
-          <button
-            onClick={() => setShowAdd(true)}
-            className="press inline-flex items-center gap-1.5 rounded-xl border border-red-200 px-3 py-2 text-sm font-medium text-red-600 transition hover:bg-red-50"
-          >
-            <AlertTriangle className="h-4 w-4" />
-            Штраф
-          </button>
+          {canManage && (
+            <button
+              onClick={() => setShowAdd(true)}
+              className="press inline-flex items-center gap-1.5 rounded-xl border border-red-200 px-3 py-2 text-sm font-medium text-red-600 transition hover:bg-red-50"
+            >
+              <AlertTriangle className="h-4 w-4" />
+              Штраф
+            </button>
+          )}
         </div>
       </div>
 
@@ -1600,12 +1602,14 @@ function FinesSection() {
                 <span className="shrink-0 text-sm font-bold text-red-600">
                   − {formatPrice(f.amount)}
                 </span>
-                <button
-                  onClick={() => removeFine(f)}
-                  className="press shrink-0 rounded-lg p-1.5 text-navy-600 hover:bg-red-100 hover:text-red-600"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                {canManage && (
+                  <button
+                    onClick={() => removeFine(f)}
+                    className="press shrink-0 rounded-lg p-1.5 text-navy-600 hover:bg-red-100 hover:text-red-600"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
               </div>
               <div className="mt-1 flex items-baseline justify-between gap-3 pl-6">
                 <span className="min-w-0 text-sm text-navy-600">{f.reason}</span>

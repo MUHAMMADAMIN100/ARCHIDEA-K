@@ -1,5 +1,6 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 import { Role } from '@prisma/client';
+import { Access, computeAccess } from '../access';
 
 export interface AuthUser {
   id: string;
@@ -17,15 +18,31 @@ export interface AuthUser {
   canSeeReports?: boolean;
   /** Владелец компании: единственный, кто удаляет сотрудников */
   isOwner: boolean;
+  /** Получает ли заявки с сайта по старой галочке (до «Ролей и доступов») */
+  acceptsLeads?: boolean;
+  /** Доступ, сохранённый основателем; пусто — действуют старые правила роли */
+  access?: unknown;
+  /**
+   * Действующий доступ — считается один раз при входе запроса (jwt.strategy).
+   * Если его нет (пользователь собран вручную, например в тестах), он
+   * вычисляется из полей выше — см. rightsOf.
+   */
+  rights?: Access;
 }
 
-/** Видит ли пользователь данные всей компании (руководитель, управляющий или ops-менеджер) */
+/** Действующий доступ сотрудника: разделы и особые права */
+export function rightsOf(user: AuthUser | null | undefined): Access | null {
+  if (!user) return null;
+  return user.rights ?? computeAccess(user);
+}
+
+/**
+ * Видит ли пользователь работу всей компании: аналитику по каждому
+ * сотруднику, всю историю изменений, профили коллег, все напоминания.
+ * Особое право «Видит работу всех сотрудников» — выдаёт основатель.
+ */
 export function seesAll(user: AuthUser): boolean {
-  return (
-    user.role === Role.DIRECTOR ||
-    user.role === Role.SUPERVISOR ||
-    user.canManageOps === true
-  );
+  return rightsOf(user)?.special.allData === true;
 }
 
 /**

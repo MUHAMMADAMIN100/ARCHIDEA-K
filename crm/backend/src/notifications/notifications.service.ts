@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { NotificationType, Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { computeAccess, hasExplicitAccess } from '../common/access';
 
 /**
  * О чём вообще уведомляем (решение владельца).
@@ -70,9 +71,14 @@ export class NotificationsService {
 
   /** Уведомить всех руководителей (например, о крупном заказе) */
   /**
-   * Всем активным управляющим — например, «готов черновик ведомости»:
-   * ведомости ведёт управляющий, менеджеру заказа они не показываются
-   * (решение владельца).
+   * Тем, кто ведёт ведомости, — например, «готов черновик ведомости»
+   * (решение владельца): менеджеру заказа ведомости не показываются.
+   *
+   * Пока основатель не настроил человеку доступ на странице «Роли и
+   * доступы», это управляющие — как было всегда. После настройки решает
+   * раздел «Ведомости» на «Работает»: кому его открыли, тот и получает, а у
+   * кого закрыли — больше не получает. Основателю черновик не шлём: ему
+   * ведомость приходит уже отправленной.
    */
   async notifySupervisors(params: {
     type: NotificationType;
@@ -82,10 +88,26 @@ export class NotificationsService {
     clientId?: string;
   }) {
     if (!ALLOWED.has(params.type)) return;
-    const supervisors = await this.prisma.user.findMany({
-      where: { role: Role.SUPERVISOR, isActive: true },
-      select: { id: true },
+    const staff = await this.prisma.user.findMany({
+      where: { isActive: true, deletedAt: null, isOwner: false },
+      select: {
+        id: true,
+        role: true,
+        isOwner: true,
+        access: true,
+        acceptsLeads: true,
+        canManageOps: true,
+        canManageTasks: true,
+        canSeeTrash: true,
+        noFinance: true,
+        canSeeReports: true,
+      },
     });
+    const supervisors = staff.filter((u) =>
+      hasExplicitAccess(u)
+        ? computeAccess(u).sections.reports === 'edit'
+        : u.role === Role.SUPERVISOR,
+    );
     if (!supervisors.length) return;
     await this.prisma.notification.createMany({
       data: supervisors.map((s) => ({ userId: s.id, ...params })),

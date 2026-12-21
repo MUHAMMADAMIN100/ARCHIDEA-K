@@ -22,6 +22,7 @@ import {
   AuthUser,
   CurrentUser,
 } from '../common/decorators/current-user.decorator';
+import { Section } from '../common/decorators/section.decorator';
 
 /**
  * Коммерческие предложения (ТЗ 9.1/9.2).
@@ -29,6 +30,7 @@ import {
  * директор (и ops-менеджер) — все.
  */
 @UseGuards(JwtAuthGuard)
+@Section('proposals')
 @Controller('proposals')
 export class ProposalsController {
   constructor(private service: ProposalsService) {}

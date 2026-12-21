@@ -13,8 +13,10 @@ import {
   CurrentUser,
 } from '../common/decorators/current-user.decorator';
 import { can } from '../common/permissions';
+import { Section } from '../common/decorators/section.decorator';
 
 /** История изменений (ТЗ 2) */
+@Section('history')
 @Controller('audit')
 @UseGuards(JwtAuthGuard)
 export class AuditController {

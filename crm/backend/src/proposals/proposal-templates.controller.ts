@@ -19,6 +19,7 @@ import {
   AuthUser,
   CurrentUser,
 } from '../common/decorators/current-user.decorator';
+import { Section } from '../common/decorators/section.decorator';
 
 /**
  * Шаблоны КП (ТЗ 9.1). Смотреть могут все авторизованные (нужно для
@@ -26,6 +27,7 @@ import {
  * proposals:templates (директор, ops-менеджер).
  */
 @UseGuards(JwtAuthGuard)
+@Section('proposals')
 @Controller('proposal-templates')
 export class ProposalTemplatesController {
   constructor(private service: ProposalsService) {}

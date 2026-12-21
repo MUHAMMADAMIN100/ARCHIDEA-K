@@ -17,7 +17,7 @@ import {
 } from '../components/common';
 import { formatDateTimeTz, humanDeadline } from '../lib/date';
 import { TRASH_FINANCIAL_TYPES, TRASH_TYPE_LABEL } from '../lib/labels';
-import { userCanPurge, userIsOpsOnly } from '../types';
+import { canEdit, userCanPurge, userSeesFinance } from '../types';
 import type { TrashCounts, TrashItem, TrashType } from '../types';
 
 /**
@@ -73,6 +73,8 @@ export function Trash() {
   const dialog = useDialog();
   const toast = useToast();
   const canPurge = userCanPurge(user);
+  // «Смотрит» — удалённое видно, но вернуть его нельзя
+  const canRestore = canEdit(user, 'trash');
 
   const [activeTab, setActiveTab] = useState<TabValue>('all');
   const [search, setSearch] = useState('');
@@ -88,7 +90,7 @@ export function Trash() {
   const visibleTypes = useMemo(
     () =>
       ALL_TRASH_TYPES.filter(
-        (t) => !TRASH_FINANCIAL_TYPES.includes(t) || !userIsOpsOnly(user),
+        (t) => !TRASH_FINANCIAL_TYPES.includes(t) || userSeesFinance(user),
       ),
     [user],
   );
@@ -317,14 +319,16 @@ export function Trash() {
         const busy = pending.has(rowKey(row));
         return (
           <div className="flex flex-wrap justify-end gap-1.5">
-            <button
-              className="btn-ghost px-2.5 py-1.5 text-xs disabled:opacity-50"
-              disabled={busy}
-              onClick={() => handleRestore(row)}
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Восстановить
-            </button>
+            {canRestore && (
+              <button
+                className="btn-ghost px-2.5 py-1.5 text-xs disabled:opacity-50"
+                disabled={busy}
+                onClick={() => handleRestore(row)}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Восстановить
+              </button>
+            )}
             {canPurge && (
               <button
                 className="btn-danger px-2.5 py-1.5 text-xs disabled:opacity-50"

@@ -11,13 +11,14 @@ import {
 } from '@nestjs/common';
 import { BonusesService } from './bonuses.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { NoOpsFinanceGuard } from '../common/guards/no-ops-finance.guard';
 import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
 import { CreateBonusDto, ListBonusDto, UpdateBonusDto } from './dto/bonus.dto';
+import { Section } from '../common/decorators/section.decorator';
 
 /** Премии клинерам и сотрудникам CRM — только ручное начисление (ТЗ 7.2) */
+@Section('bonuses')
 @Controller('bonuses')
-@UseGuards(JwtAuthGuard, NoOpsFinanceGuard)
+@UseGuards(JwtAuthGuard)
 export class BonusesController {
   constructor(private service: BonusesService) {}
 

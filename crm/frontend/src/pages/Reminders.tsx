@@ -12,7 +12,7 @@ import { Column, DataTable, Period, PeriodFilter, Tabs, UserPicker } from '../co
 import { REMINDER_STATUS_COLOR, REMINDER_STATUS_LABEL } from '../lib/labels';
 import { daysUntil, formatDateTimeTz, humanDeadline, rangeOf } from '../lib/date';
 import { nowISO, withRetry } from '../lib/util';
-import { userSeesAll } from '../types';
+import { canEdit, userSeesAll } from '../types';
 import type { Reminder } from '../types';
 
 type TabKey = 'due' | 'planned' | 'done' | 'all';
@@ -27,6 +27,8 @@ export function Reminders() {
   const toast = useToast();
   const dialog = useDialog();
   const seesAll = userSeesAll(user);
+  // «Смотрит» — список виден, но ни отметить, ни изменить, ни поставить нельзя
+  const editable = canEdit(user, 'reminders');
 
   const [tab, setTab] = useState<TabKey>('due');
   // «Всё время» по умолчанию: просроченный звонок недельной давности не должен
@@ -178,7 +180,8 @@ export function Reminders() {
     {
       key: 'actions',
       title: '',
-      render: (r) => (
+      render: (r) =>
+        !editable ? null : (
         <div className="flex flex-wrap items-center justify-end gap-1">
           {r.status === 'PENDING' && (
             <button
@@ -228,10 +231,12 @@ export function Reminders() {
           сначала найти клиента, открыть карточку и лишь потом нажать.
         */
         action={
-          <button onClick={() => setShowAdd(true)} className="btn-primary">
-            <Plus className="h-4 w-4" />
-            Напоминание
-          </button>
+          editable ? (
+            <button onClick={() => setShowAdd(true)} className="btn-primary">
+              <Plus className="h-4 w-4" />
+              Напоминание
+            </button>
+          ) : undefined
         }
       />
 

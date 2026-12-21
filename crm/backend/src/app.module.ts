@@ -34,6 +34,7 @@ import { ChangeBroadcastInterceptor } from './events/change-broadcast.intercepto
 import { TelegramModule } from './telegram/telegram.module'; // уведомления в Telegram (ТЗ 10.2)
 import { AppController } from './app.controller';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { AccessGuard } from './common/guards/access.guard';
 
 @Module({
   imports: [
@@ -77,6 +78,9 @@ import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
     { provide: APP_GUARD, useClass: CsrfGuard },
     // Глобальная JWT-защита: все роуты требуют авторизации, кроме @Public
     { provide: APP_GUARD, useClass: JwtAuthGuard },
+    // «Роли и доступы»: раздел, закрытый сотруднику, не отдаёт данных даже по
+    // прямому запросу. Стоит после JWT — сотрудник к этому моменту известен.
+    { provide: APP_GUARD, useClass: AccessGuard },
     /*
      * Живой канал: после каждого успешного изменяющего запроса перехватчик
      * объявляет, какой раздел данных поменялся, и открытые экраны

@@ -10,20 +10,21 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { Role } from '@prisma/client';
 import { CleanersService } from './cleaners.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import {
   CurrentUser,
   AuthUser,
 } from '../common/decorators/current-user.decorator';
-import { managesOps, seesFinance } from '../common/permissions';
+import { hasSpecial, managesOps, seesFinance } from '../common/permissions';
 import {
   CreateBrigadeDto,
   CreateCleanerDto,
   UpdateBrigadeDto,
   UpdateCleanerDto,
 } from './dto/cleaner.dto';
+import { Section } from '../common/decorators/section.decorator';
+import { BRIGADE_READERS, CLEANER_READERS } from '../common/section-groups';
 
 /**
  * Клинеры и бригады.
@@ -37,6 +38,7 @@ import {
  * зарплату и назначать её — разные вещи.
  */
 @UseGuards(JwtAuthGuard)
+@Section('team')
 @Controller('cleaners')
 export class CleanersController {
   constructor(private service: CleanersService) {}
@@ -50,18 +52,18 @@ export class CleanersController {
   private assertRateAllowed(user: AuthUser, rate?: number) {
     if (rate === undefined) return;
     /*
-     * Ставку меняют руководитель и управляющий (решение владельца): он ведёт
-     * команду, выезды и выплаты. Раньше сайт показывал ему поле ставки, а
-     * сервер отвечал отказом — «Клинер добавлен» и следом ошибка.
+     * Ставку меняет тот, кому основатель дал особое право «Меняет ставки
+     * клинеров и назначает бригадиров» (раньше — руководитель и управляющий).
      */
-    if (user.role !== Role.DIRECTOR && user.role !== Role.SUPERVISOR) {
+    if (!hasSpecial(user, 'cleanerRates')) {
       throw new ForbiddenException(
-        'Ставку выплаты может менять руководитель или управляющий',
+        'Ставку выплаты меняет сотрудник с правом «Меняет ставки клинеров»',
       );
     }
   }
 
   /** activeOnly=true — для формы назначения на заказ (уволенных там быть не должно) */
+  @Section(CLEANER_READERS)
   @Get()
   list(@CurrentUser() user: AuthUser, @Query('activeOnly') activeOnly?: string) {
     return this.service.list(user, activeOnly === 'true' || activeOnly === '1');
@@ -102,6 +104,7 @@ export class CleanersController {
 }
 
 @UseGuards(JwtAuthGuard)
+@Section('team')
 @Controller('brigades')
 export class BrigadesController {
   constructor(private service: CleanersService) {}
@@ -120,13 +123,14 @@ export class BrigadesController {
    * не ежедневная работа с составом, поэтому проверка отдельная и узкая.
    */
   private assertCanSetLeader(user: AuthUser) {
-    if (user.role !== Role.DIRECTOR && user.role !== Role.SUPERVISOR) {
+    if (!hasSpecial(user, 'cleanerRates')) {
       throw new ForbiddenException(
-        'Назначать бригадира может руководитель или управляющий',
+        'Назначать бригадира может сотрудник с правом «Меняет ставки клинеров и назначает бригадиров»',
       );
     }
   }
 
+  @Section(BRIGADE_READERS)
   @Get()
   list() {
     return this.service.listBrigades();

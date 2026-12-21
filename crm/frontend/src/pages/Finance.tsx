@@ -58,7 +58,7 @@ import {
   formatPrice,
 } from '../lib/labels';
 import { nowISO, tempId, withRetry } from '../lib/util';
-import { userSeesFinance } from '../types';
+import { canEdit, canView } from '../types';
 import { formatPhone } from '../lib/contact';
 import type {
   Bonus,
@@ -92,11 +92,21 @@ type FinanceTabValue = 'analytics' | 'entries' | 'bonuses';
  */
 export function Finance() {
   const { user } = useAuth();
-  const seesMoney = userSeesFinance(user);
+  /*
+   * Вкладки — по доступу (страница «Роли и доступы»): «Аналитика» — раздел
+   * «Аналитика», «Операции» — «Финансы», «Премии» — «Премии». Открыта одна
+   * аналитика — страница так и называется, без вкладок.
+   */
+  const items: { value: FinanceTabValue; label: string }[] = [
+    ...(canView(user, 'analytics') ? [{ value: 'analytics' as const, label: 'Аналитика' }] : []),
+    ...(canView(user, 'finance') ? [{ value: 'entries' as const, label: 'Операции' }] : []),
+    ...(canView(user, 'bonuses') ? [{ value: 'bonuses' as const, label: 'Премии' }] : []),
+  ];
+  const seesMoney = items.some((i) => i.value !== 'analytics');
   const [params, setParams] = useSearchParams();
   const wanted = params.get('tab') as FinanceTabValue | null;
   const tab: FinanceTabValue =
-    seesMoney && (wanted === 'entries' || wanted === 'bonuses') ? wanted : 'analytics';
+    items.find((i) => i.value === (wanted ?? 'analytics'))?.value ?? items[0]?.value ?? 'analytics';
   const setTab = (next: FinanceTabValue) => {
     const q = new URLSearchParams(params);
     if (next === 'analytics') q.delete('tab');
@@ -117,17 +127,11 @@ export function Finance() {
     <div className="animate-page-in zone-live">
       <PageHeader title="Финансы" />
 
-      <div className="mb-5">
-        <Tabs
-          items={[
-            { value: 'analytics', label: 'Аналитика' },
-            { value: 'entries', label: 'Операции' },
-            { value: 'bonuses', label: 'Премии' },
-          ]}
-          value={tab}
-          onChange={setTab}
-        />
-      </div>
+      {items.length > 1 && (
+        <div className="mb-5">
+          <Tabs items={items} value={tab} onChange={setTab} />
+        </div>
+      )}
 
       {tab === 'analytics' ? (
         <Analytics embedded />
@@ -179,6 +183,8 @@ function EntriesTab() {
   // подписи сумм над столбиками — только на широком экране
   const wide = useWideScreen();
   const { user } = useAuth();
+  // «Смотрит» — книга видна, но операции не вносятся, не правятся, не удаляются
+  const editable = canEdit(user, 'finance');
   const toast = useToast();
   const dialog = useDialog();
 
@@ -489,7 +495,8 @@ function EntriesTab() {
     {
       key: 'actions',
       title: '',
-      render: (row) => (
+      render: (row) =>
+        !editable ? null : (
         // клик по строке открывает расшифровку — кнопки не должны её задевать
         <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
           <button
@@ -699,16 +706,18 @@ function EntriesTab() {
               <div className="text-xs text-navy-600">Все денежные операции компании</div>
             </div>
           </div>
-          <button
-            onClick={() => {
-              setEditingEntry(null);
-              setModalOpen(true);
-            }}
-            className="btn-primary"
-          >
-            <Plus className="h-4 w-4" />
-            Добавить операцию
-          </button>
+          {editable && (
+            <button
+              onClick={() => {
+                setEditingEntry(null);
+                setModalOpen(true);
+              }}
+              className="btn-primary"
+            >
+              <Plus className="h-4 w-4" />
+              Добавить операцию
+            </button>
+          )}
         </div>
 
         <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -1277,6 +1286,8 @@ interface BonusPayload {
 
 function BonusesTab() {
   const { user } = useAuth();
+  // «Смотрит» — премии видны, но не начисляются, не выплачиваются, не удаляются
+  const editable = canEdit(user, 'bonuses');
   const toast = useToast();
   const dialog = useDialog();
 
@@ -1413,6 +1424,8 @@ function BonusesTab() {
           <Badge className="border border-emerald-200 bg-emerald-50 text-emerald-700">
             Выплачено {formatDateTz(b.paidAt)}
           </Badge>
+        ) : !editable ? (
+          <span className="text-xs text-navy-600">Не выплачено</span>
         ) : (
           <button
             onClick={() => payBonus(b)}
@@ -1425,7 +1438,8 @@ function BonusesTab() {
     {
       key: 'actions',
       title: '',
-      render: (b) => (
+      render: (b) =>
+        !editable ? null : (
         <div className="flex justify-end">
           <button
             onClick={() => removeBonus(b)}
@@ -1453,10 +1467,12 @@ function BonusesTab() {
             </div>
           </div>
         </div>
-        <button onClick={() => setModalOpen(true)} className="btn-primary">
-          <Plus className="h-4 w-4" />
-          Начислить премию
-        </button>
+        {editable && (
+          <button onClick={() => setModalOpen(true)} className="btn-primary">
+            <Plus className="h-4 w-4" />
+            Начислить премию
+          </button>
+        )}
       </div>
 
       <div className="mb-4">

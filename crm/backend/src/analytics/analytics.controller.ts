@@ -5,12 +5,15 @@ import {
   CurrentUser,
   AuthUser,
 } from '../common/decorators/current-user.decorator';
+import { Section } from '../common/decorators/section.decorator';
 
 @UseGuards(JwtAuthGuard)
+@Section('analytics')
 @Controller('analytics')
 export class AnalyticsController {
   constructor(private service: AnalyticsService) {}
 
+  @Section(['dashboard', 'analytics'])
   @Get('summary')
   summary(@CurrentUser() user: AuthUser) {
     return this.service.summary(user);
@@ -45,6 +48,7 @@ export class AnalyticsController {
    * Расшифровка одной цифры: столбика диаграммы, сектора или карточки.
    * Возвращает те самые заказы, из которых цифра сложилась.
    */
+  @Section(['analytics', 'dashboard'])
   @Get('drilldown')
   drilldown(
     @CurrentUser() user: AuthUser,

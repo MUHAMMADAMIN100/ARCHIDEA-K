@@ -4,6 +4,7 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { JWT_SECRET } from './jwt-secret';
+import { publicUser, toAuthUser } from './auth-user';
 
 /** Сколько неудачных попыток подряд до блокировки аккаунта */
 const MAX_FAILED = 5;
@@ -178,22 +179,9 @@ export class AuthService {
     return {
       token,
       maxAge: SESSION_MS,
-      user: {
-        id: user.id,
-        login: user.login,
-        fullName: user.fullName,
-        role: user.role,
-        canManageOps: user.canManageOps,
-        // персональные права отдаём сразу при входе: иначе меню сразу после
-        // логина рисуется без «Задач компании» и «Корзины», пока не обновится /me
-        canManageTasks: user.canManageTasks,
-        canSeeTrash: user.canSeeTrash,
-        // галочка «без доступа к финансам» нужна сразу при входе:
-        // иначе меню на миг покажет разделы, которых у человека нет
-        noFinance: user.noFinance,
-        canSeeReports: user.canSeeReports,
-        isOwner: user.isOwner,
-      },
+      // доступ отдаём сразу при входе: иначе меню на миг нарисовалось бы
+      // с разделами, которых у человека нет, пока не придёт /auth/me
+      user: publicUser(toAuthUser(user)),
     };
   }
 

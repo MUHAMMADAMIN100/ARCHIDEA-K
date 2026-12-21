@@ -28,6 +28,7 @@ import {
   formatDate,
 } from '../lib/labels';
 import { formatDateTz } from '../lib/date';
+import { canEdit as canEditSection, userSeesFinance } from '../types';
 import { reportUnits } from '../lib/reportUnits';
 import type { Report } from '../types';
 
@@ -40,7 +41,12 @@ export function ReportView() {
   const toast = useToast();
   const dialog = useDialog();
   const { user } = useAuth();
-  const isDirector = user?.role === 'DIRECTOR';
+  /*
+   * Принимает ведомость и правит/удаляет принятую тот, кому открыты деньги
+   * (как на сервере). Любая правка — только с «Работает» в «Ведомостях».
+   */
+  const isDirector = userSeesFinance(user);
+  const worksHere = canEditSection(user, 'reports');
 
   const { data: r, loading, error, reload, setData } = useFetch<Report>(
     `/reports/${id}`,
@@ -72,7 +78,7 @@ export function ReportView() {
    * на уборке или отработала в ноль.
    */
   const netIncome = r.totalPrice - workersSum - expensesSum;
-  const canEdit = r.status !== 'ACCEPTED';
+  const canEdit = worksHere && r.status !== 'ACCEPTED';
 
   const sendReport = () => {
     // оптимистично: бейдж сразу становится «Отправлен», запрос — в фоне
@@ -164,13 +170,13 @@ export function ReportView() {
               Редактировать
             </button>
           )}
-          {r.status === 'DRAFT' && (
+          {r.status === 'DRAFT' && worksHere && (
             <button onClick={sendReport} className="btn-primary justify-center">
               <Send className="h-4 w-4" />
               Отправить основателю
             </button>
           )}
-          {r.status === 'SENT' && isDirector && (
+          {r.status === 'SENT' && isDirector && worksHere && (
             <button onClick={acceptReport} className="btn-primary justify-center">
               <CheckCircle2 className="h-4 w-4" />
               Принять
@@ -181,7 +187,7 @@ export function ReportView() {
             Печать
           </button>
           {/* принятый отчёт может удалить только основатель */}
-          {(isDirector || r.status !== 'ACCEPTED') && (
+          {worksHere && (isDirector || r.status !== 'ACCEPTED') && (
             <button
               onClick={removeReport}
               className="press inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 px-3 py-2 text-sm font-medium text-red-600 transition hover:bg-red-50"

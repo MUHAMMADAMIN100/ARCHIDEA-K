@@ -9,7 +9,7 @@ import { useDialog } from '../components/Dialog';
 import { useToast } from '../components/Toast';
 import { ACTIVE_TYPES, TYPE_LABEL } from '../lib/labels';
 import { tempId } from '../lib/util';
-import { userManagesCatalogs } from '../types';
+import { canEdit } from '../types';
 import type { ChecklistTemplate, CleaningType } from '../types';
 
 /** Пункт шаблона в редакторе — с локальным устойчивым ключом для React и переупорядочивания */
@@ -49,7 +49,7 @@ export function Checklists() {
   const { user } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
-  const canManage = userManagesCatalogs(user);
+  const canManage = canEdit(user, 'checklists');
 
   const { data, loading, error, reload, setData } = useFetch<ChecklistTemplate[]>(
     '/checklist-templates',

@@ -1,24 +1,24 @@
 import { Role } from '@prisma/client';
-import { AuthUser } from './decorators/current-user.decorator';
+import { Level, SectionKey, SpecialKey, meets } from './access';
+import { AuthUser, rightsOf } from './decorators/current-user.decorator';
 
 /**
  * Права доступа CRM.
  *
- * Ролей всего две (директор и менеджер), а оттенков доступа больше, поэтому
- * доступ описан списком именованных прав, а роль и флаги пользователя лишь
- * определяют, какие права он получает.
+ * С 21.12.2026 доступ выдаёт основатель лично каждому сотруднику на странице
+ * «Роли и доступы» (см. common/access.ts): у каждого раздела положения «Нет»,
+ * «Смотрит», «Работает» и несколько особых прав. Функции ниже — прежние
+ * имена, через которые остальной код спрашивает о правах; теперь все они
+ * отвечают по одному источнику — действующему доступу сотрудника.
  *
  * ВАЖНО про два разных понятия, которые легко перепутать:
- *
- *  - `seesAll(user)` (decorators/current-user) — ОБЛАСТЬ ДАННЫХ: чьи клиенты,
- *    заказы и задачи человек видит. У менеджера она остаётся своей.
- *  - `ops:manage` — ОПЕРАЦИОННЫЕ ПРАВА: команда, бригады, выезды, учёт смен.
- *    У этих сущностей нет владельца («мой клинер» не бывает), поэтому право
- *    на них не может выводиться из области данных.
- *
- * Раньше и то и другое решалось одним `seesAll`, из-за чего менеджер, которому
- * нужен раздел «Смены и выезды», автоматически получал бы и чужих клиентов.
+ *  - РАЗДЕЛ (sectionLevel/canView/canEdit) — пускать ли человека в раздел и
+ *    можно ли в нём что-то менять. Проверяет AccessGuard по пометке @Section
+ *    на контроллере.
+ *  - ОБЛАСТЬ ДАННЫХ (seesAll — особое право «Видит работу всех сотрудников») —
+ *    чьи данные человек видит внутри раздела.
  */
+
 /** Как роль называется по-русски — для писем, журналов и корзины */
 export const ROLE_TITLE: Record<Role, string> = {
   [Role.DIRECTOR]: 'Руководитель',
@@ -34,7 +34,7 @@ export type Permission =
   // Услуги
   | 'services:manage' // создавать, править и удалять услуги (ТЗ 1.1)
   // Корзина
-  | 'trash:view' // смотреть и восстанавливать (ТЗ 1.3)
+  | 'trash:view' // смотреть (ТЗ 1.3)
   | 'trash:purge' // очищать безвозвратно (ТЗ 1.3)
   // Журнал изменений
   | 'audit:view' // история изменений (ТЗ 2)
@@ -47,115 +47,48 @@ export type Permission =
   | 'checklists:manage' // править шаблоны чек-листов (ТЗ 8)
   | 'proposals:templates'; // править шаблоны КП (ТЗ 9.1)
 
-/** Директор — полный доступ ко всему, кроме корзины (её выдают отдельно) */
-const DIRECTOR: Permission[] = [
-  'tasks:all',
-  'ops:manage',
-  'services:manage',
-  'audit:view',
-  'finance:view',
-  'finance:manage',
-  'users:manage',
-  'checklists:manage',
-  'proposals:templates',
-];
-
-/**
- * Менеджер — полный операционный доступ, БЕЗ денег и БЕЗ управления доступами.
- *
- * Решение владельца: менеджер работает как руководитель во всём, кроме финансов.
- * Поэтому ему открыты команда и выезды, справочник услуг, чек-листы, шаблоны КП
- * и журнал изменений.
- *
- * Закрыты намеренно и по разным причинам:
- *  - `finance:*` — доходы, расходы и премии компании (прямое требование);
- *  - `users:manage` — оттуда можно сменить себе роль на «Руководитель», то есть
- *    запрет на финансы обходится в два клика. Без этого пункта все остальные
- *    ограничения ничего не стоят;
- *  - `trash:*` — разбирать удалённое доверено только руководителю;
- *  - `tasks:all` — область данных у менеджера своя, задачи компании ведёт
- *    руководство (плюс сотрудники с личным флагом canManageTasks).
- */
-const MANAGER: Permission[] = [
-  'ops:manage',
-  'services:manage',
-  'audit:view',
-  'checklists:manage',
-  'proposals:templates',
-];
-
-/**
- * Управляющий — вся работа компании, включая деньги, кроме раздачи доступов.
- *
- * Это руководитель по работе: воронка и клиенты всей компании, задачи,
- * команда, выезды, услуги, чек-листы, КП, аналитика, платёжные ведомости
- * и книга «Доходы и расходы» целиком — смотреть, добавлять, править,
- * удалять операции, начислять премии (решение владельца: управляющий
- * ведёт деньги наравне с руководителем). Денежные плитки аналитики —
- * выручка, чистый доход, средний чек — открыты тем же правом.
- *
- * Единственное отличие от директора — `users:manage` и корзина: раздав
- * доступы, управляющий мог бы поднять себе роль до руководителя. Личная
- * галочка «без доступа к финансам» по-прежнему сильнее роли: ею деньги
- * можно закрыть и отдельному управляющему.
- */
-const SUPERVISOR: Permission[] = [
-  'tasks:all',
-  'ops:manage',
-  'services:manage',
-  'audit:view',
-  'finance:view',
-  'finance:manage',
-  'checklists:manage',
-  'proposals:templates',
-];
-
-/** Права роли без учёта персональных флагов */
-function roleBase(role: Role): Permission[] {
-  if (role === Role.DIRECTOR) return DIRECTOR;
-  if (role === Role.SUPERVISOR) return SUPERVISOR;
-  return MANAGER;
+/** Положение раздела у сотрудника: «Нет», «Смотрит» или «Работает» */
+export function sectionLevel(
+  user: AuthUser | null | undefined,
+  key: SectionKey,
+): Level {
+  return rightsOf(user)?.sections[key] ?? 'none';
 }
 
+export function canView(user: AuthUser | null | undefined, key: SectionKey): boolean {
+  return meets(sectionLevel(user, key), 'view');
+}
+
+export function canEdit(user: AuthUser | null | undefined, key: SectionKey): boolean {
+  return meets(sectionLevel(user, key), 'edit');
+}
+
+export function hasSpecial(user: AuthUser | null | undefined, key: SpecialKey): boolean {
+  return rightsOf(user)?.special[key] === true;
+}
+
+/**
+ * Именованные права — прежний словарь, теперь выведенный из разделов.
+ * Сохранён ради мест, которые проверяют право по имени.
+ */
 export function permissionsOf(user: AuthUser | null | undefined): Permission[] {
-  if (!user) return [];
-
-  const list = new Set<Permission>(roleBase(user.role));
-
-  /*
-   * Расширенный доступ (canManageOps) теперь означает только одно — область
-   * данных всей компании (см. seesAll). Разделы менеджеру и так открыты, но
-   * вместе с общей базой логично отдать и задачи компании: раньше этот флаг
-   * давал их, и снимать уже выданный доступ при доработке незачем.
-   */
-  if (user.canManageOps) list.add('tasks:all');
-
-  // Персональный доступ к модулю задач (ТЗ 1.2 — Ирода)
-  if (user.canManageTasks) list.add('tasks:all');
-
-  /*
-   * Корзина — только руководителю и только с личным правом. Руководителей в
-   * компании несколько, но разбирать удалённое доверено конкретным людям.
-   */
-  if (user.canSeeTrash && user.role === Role.DIRECTOR) {
-    list.add('trash:view');
-    list.add('trash:purge');
+  const r = rightsOf(user);
+  if (!r) return [];
+  const list: Permission[] = [];
+  if (r.special.allTasks) list.push('tasks:all');
+  if (meets(r.sections.team, 'edit') || meets(r.sections.shifts, 'edit')) {
+    list.push('ops:manage');
   }
-
-  /*
-   * Персональный запрет на финансы — СИЛЬНЕЕ роли.
-   *
-   * Стоит последним и именно поэтому работает: что бы ни дала роль выше,
-   * деньги здесь отбираются. Руководителей в компании несколько, но доходы
-   * и расходы владелец открывает не каждому. Сотрудник сохраняет управление
-   * людьми и операциями — теряет только деньги.
-   */
-  if (user.noFinance) {
-    list.delete('finance:view');
-    list.delete('finance:manage');
-  }
-
-  return [...list];
+  if (meets(r.sections.services, 'edit')) list.push('services:manage');
+  if (meets(r.sections.trash, 'view')) list.push('trash:view');
+  if (r.special.trashPurge && meets(r.sections.trash, 'view')) list.push('trash:purge');
+  if (meets(r.sections.history, 'view')) list.push('audit:view');
+  if (meets(r.sections.finance, 'view')) list.push('finance:view');
+  if (meets(r.sections.finance, 'edit')) list.push('finance:manage');
+  if (meets(r.sections.users, 'edit')) list.push('users:manage');
+  if (meets(r.sections.checklists, 'edit')) list.push('checklists:manage');
+  if (meets(r.sections.proposals, 'edit')) list.push('proposals:templates');
+  return list;
 }
 
 export function can(
@@ -167,46 +100,20 @@ export function can(
 
 /** Видит ли пользователь ВСЕ задачи компании, а не только свои (ТЗ 1.2) */
 export function seesAllTasks(user: AuthUser | null | undefined): boolean {
-  return can(user, 'tasks:all');
+  return hasSpecial(user, 'allTasks');
 }
 
-/** Доступ к финансовым разделам: только руководитель */
+/**
+ * Деньги компании: выручка, прибыль, книга доходов и расходов, выплаты.
+ * Раздел «Доходы, расходы и деньги компании» на положении «Смотрит» и выше.
+ */
 export function seesFinance(user: AuthUser | null | undefined): boolean {
-  return can(user, 'finance:view');
+  return canView(user, 'finance');
 }
 
-/**
- * Персональный запрет на деньги компании.
- *
- * Отличается от seesFinance тем, что это ЗАПРЕТ, а не отсутствие права.
- * Менеджеру книга доходов не положена по роли, но платёжные ведомости он
- * ведёт — они его работа. А сотруднику с галочкой «без доступа к финансам»
- * закрыты и они: владелец закрывает деньги целиком, включая выплаты.
- */
-export function financeBanned(user: AuthUser | null | undefined): boolean {
-  return user?.noFinance === true;
-}
-
-/**
- * Доступ к платёжным ведомостям.
- *
- * Ведомость — рабочий документ: в ней состав бригады, объект и выплаты за
- * смену. Это не книга доходов компании, поэтому запрет «без доступа к
- * финансам» здесь перебивается персональной галочкой: владелец открывает
- * ведомости конкретному человеку, не открывая ему прибыль и расходы.
- */
+/** Доступ к платёжным ведомостям */
 export function seesReports(user: AuthUser | null | undefined): boolean {
-  if (!user) return false;
-  // Ведомости — часть работы управляющего: он отвечает за выезды и выплаты
-  // бригадам, и отправляет отчёты руководству. Роль даёт их сама.
-  if (user.role === Role.SUPERVISOR) return true;
-  /*
-   * Менеджеру ведомости не положены вовсе (решение владельца): ни своих,
-   * ни чужих, ни уведомлений о них. Единственное исключение — личная
-   * галочка «Доступ к ведомостям», которую ставит руководитель.
-   */
-  if (user.role === Role.MANAGER) return user.canSeeReports === true;
-  return !financeBanned(user) || user.canSeeReports === true;
+  return canView(user, 'reports');
 }
 
 /** Управление командой, бригадами, выездами и учётом смен (ТЗ 2, 4) */
@@ -219,11 +126,18 @@ export function managesOps(user: AuthUser | null | undefined): boolean {
  *
  * Роль здесь ничего не решает: руководителей несколько, а файл содержит все
  * деньги, клиентов и действия сотрудников сразу. Право именное — флаг isOwner,
- * который через сайт не выдаётся. Запрет на финансы тоже учитывается: в
- * отчёте одни деньги.
+ * который через сайт не выдаётся.
  */
 export function canExportCompany(user: AuthUser | null | undefined): boolean {
   return user?.isOwner === true && seesFinance(user);
+}
+
+/**
+ * Страница «Роли и доступы» — только основатель (решение владельца).
+ * Передать её нельзя: тот, кому её дали, открыл бы себе всё.
+ */
+export function canManageAccess(user: AuthUser | null | undefined): boolean {
+  return user?.isOwner === true;
 }
 
 /**

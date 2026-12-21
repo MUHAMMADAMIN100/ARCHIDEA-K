@@ -18,6 +18,7 @@ import { TaskModal } from '../components/TaskModal';
 import { formatDate, formatPrice, formatVolume } from '../lib/labels';
 import { formatPhone } from '../lib/contact';
 import type { Order, Task } from '../types';
+import { userSeesFinance } from '../types';
 
 interface Summary {
   newLeads: number;
@@ -334,7 +335,7 @@ export function Dashboard() {
           subtitle={drill.subtitle}
           metric={drill.metric}
           drillKey={drill.key}
-          showMoney={user?.role === 'DIRECTOR'}
+          showMoney={userSeesFinance(user)}
           onClose={() => setDrill(null)}
         />
       )}

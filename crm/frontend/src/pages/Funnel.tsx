@@ -25,7 +25,7 @@ import {
 } from './Clients';
 import { Plus } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
-import { userSeesReports } from '../types';
+import { canEdit, userSeesReports } from '../types';
 import {
   STAGE_COLOR,
   STAGE_LABEL,
@@ -141,12 +141,15 @@ function OrderCardBody({
   o,
   isTouch,
   showReports,
+  readOnly = false,
   onChange,
 }: {
   o: Order;
   isTouch: boolean;
   /** отметки «Отчёт: черновик» видит тот, кому открыты ведомости */
   showReports: boolean;
+  /** Воронка на «Смотрит» — кнопок смены этапа нет */
+  readOnly?: boolean;
   onChange: (orderId: string, newStage: FunnelStage) => void;
 }) {
   const idx = PIPELINE.indexOf(o.stage);
@@ -285,13 +288,13 @@ function OrderCardBody({
         пока заказ не закрыт: у оплаченного этап не меняется ни стрелками,
         ни перетаскиванием.
       */}
-      {isTouch && o.stage === 'PAID' && (
+      {isTouch && !readOnly && o.stage === 'PAID' && (
         <div className="mt-3 border-t border-navy-100 pt-2 text-center text-xs font-medium text-navy-600">
           Заказ закрыт — этап не меняется
         </div>
       )}
 
-      {isTouch && o.stage !== 'PAID' && (
+      {isTouch && !readOnly && o.stage !== 'PAID' && (
         <div
           className="mt-3 border-t border-navy-100 pt-2"
           onClick={(e) => e.stopPropagation()}
@@ -392,6 +395,8 @@ export function Funnel() {
   const { user } = useAuth();
   // ведомости и всё, что о них напоминает, — не для менеджера
   const seesReports = userSeesReports(user);
+  // «Смотрит» — доска видна, но карточки не двигаются и новых не добавить
+  const editable = canEdit(user, 'funnel');
   /*
    * Фильтр по менеджеру — всем: доска показывает заказы всей компании
    * (решение владельца), и без отбора «чьё это» в ней тонут свои сделки.
@@ -1240,6 +1245,7 @@ export function Funnel() {
             <div className="hidden items-center gap-2 sm:flex">
               {renderFilters(false)}
             </div>
+            {editable && (
             <button
               onClick={() => setShowAddClient(true)}
               className="btn-primary h-10 w-10 p-0 sm:h-auto sm:w-auto sm:px-3.5 sm:py-2"
@@ -1249,6 +1255,7 @@ export function Funnel() {
               <Plus className="h-5 w-5 sm:h-4 sm:w-4" />
               <span className="hidden sm:inline">Добавить клиента</span>
             </button>
+            )}
           </>
         }
       />
@@ -1440,6 +1447,7 @@ export function Funnel() {
                           o={o}
                           isTouch={isTouch}
                           showReports={seesReports}
+                          readOnly={!editable}
                           onChange={changeStage}
                         />
                       </div>
@@ -1477,7 +1485,7 @@ export function Funnel() {
                             закрыта, доход записан. Раньше она поднималась и
                             уезжала в любую колонку, кроме «К оплате».
                           */
-                          isDragDisabled={isTouch || o.stage === 'PAID'}
+                          isDragDisabled={isTouch || o.stage === 'PAID' || !editable}
                         >
                           {(p, snap) => (
                             <div
@@ -1514,6 +1522,7 @@ export function Funnel() {
                                 o={o}
                                 isTouch={isTouch}
                                 showReports={seesReports}
+                                readOnly={!editable}
                                 onChange={changeStage}
                               />
                             </div>

@@ -21,7 +21,7 @@ import {
 import { api } from '../api/client';
 import { useFetch, deleteRecord, removeFrom } from '../api/hooks';
 import { useAuth } from '../auth/AuthContext';
-import { userSeesFinance } from '../types';
+import { canEdit, userSeesFinance } from '../types';
 import { Skeleton, PageHeader, Modal, Badge, ErrorState } from '../components/ui';
 import { useToast } from '../components/Toast';
 import { useBackgroundSave } from '../lib/save';
@@ -306,18 +306,24 @@ export function Tariffs() {
     });
   };
 
+  // «Смотрит» — цены видны, но поля и кнопки выключены
+  const editable = canEdit(user, 'services');
+
   return (
     <div className="animate-page-in">
       <PageHeader
         title="Управление тарифами"
         action={
-          <button className="btn-primary" onClick={() => setTariffModal({ item: null })}>
-            <Plus className="h-4 w-4" />
-            Добавить услугу
-          </button>
+          editable ? (
+            <button className="btn-primary" onClick={() => setTariffModal({ item: null })}>
+              <Plus className="h-4 w-4" />
+              Добавить услугу
+            </button>
+          ) : undefined
         }
       />
 
+      <fieldset disabled={!editable} className="m-0 min-w-0 border-0 p-0 disabled:opacity-100">
       {/* Услуги */}
       <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-navy-600">
         Услуги — цена по степени загрязнения
@@ -514,10 +520,12 @@ export function Tariffs() {
         <h3 className="text-sm font-semibold uppercase tracking-wide text-navy-600">
           Дополнительные услуги — фиксированная цена
         </h3>
-        <button className="btn-ghost text-sm" onClick={() => setExtraModal({ item: null })}>
-          <Plus className="h-4 w-4" />
-          Добавить доп. услугу
-        </button>
+        {editable && (
+          <button className="btn-ghost text-sm" onClick={() => setExtraModal({ item: null })}>
+            <Plus className="h-4 w-4" />
+            Добавить доп. услугу
+          </button>
+        )}
       </div>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {data.extras.map((e) => {
@@ -621,12 +629,22 @@ export function Tariffs() {
         })}
       </div>
 
+      </fieldset>
+
       {/*
         Банки для безналичной оплаты (ТЗ 3.1). Раздел про деньги компании:
         название банка подписывает каналы поступления в книге доходов,
         поэтому ведёт его тот же, кто ведёт саму книгу.
       */}
-      {userSeesFinance(user) && <BanksSection />}
+      {userSeesFinance(user) && (
+        // банки правит тот, у кого «Финансы» на «Работает»
+        <fieldset
+          disabled={!canEdit(user, 'finance')}
+          className="m-0 min-w-0 border-0 p-0 disabled:opacity-100"
+        >
+          <BanksSection />
+        </fieldset>
+      )}
 
       {tariffModal && (
         <TariffModal
