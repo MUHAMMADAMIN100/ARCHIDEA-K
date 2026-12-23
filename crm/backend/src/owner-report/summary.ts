@@ -13,25 +13,31 @@ import type { PeriodTotals } from './sheets';
 
 const sum = (values: number[]): number => values.reduce((a, v) => a + v, 0);
 
+/** Деньги одного дня; день '' — у записи нет даты */
 export interface DayRow {
-  key: string;
+  day: string;
   revenue: number;
+  /** Начислено клинерам по выездам оплаченных заказов */
   cleaners: number;
+  /** Все расходы из книги */
   book: number;
 }
 
-/** Чистый доход дня или месяца — так же, как на экране «Аналитика» */
+/**
+ * Чистый доход дня — по тому же правилу, что карточка «Чистый доход»
+ * (AnalyticsService.full): выручка минус начисления клинерам минус вся книга
+ * расходов. Поэтому числа под столбиками в сумме дают число в карточке.
+ */
 export const netOf = (r: DayRow): number => r.revenue - r.cleaners - r.book;
 
-/** По дням до двух месяцев, дальше — по месяцам */
-export function dynamicsOf(facts: Facts): { rows: DayRow[]; byDay: boolean } {
-  const byDay = !!facts.from && daysBetween(facts.from, facts.to ?? facts.today) < 62;
+/** Выручка и расходы по дням, по порядку */
+export function dynamicsOf(facts: Facts): DayRow[] {
   const rows = new Map<string, DayRow>();
   const at = (day: string | null): DayRow => {
-    const key = day ? (byDay ? day : day.slice(0, 7)) : '';
+    const key = day ?? '';
     let row = rows.get(key);
     if (!row) {
-      row = { key, revenue: 0, cleaners: 0, book: 0 };
+      row = { day: key, revenue: 0, cleaners: 0, book: 0 };
       rows.set(key, row);
     }
     return row;
@@ -43,8 +49,7 @@ export function dynamicsOf(facts: Facts): { rows: DayRow[]; byDay: boolean } {
     row.cleaners += o.staffPay + o.guestPay;
   }
   for (const e of facts.entries) if (e.kind === 'EXPENSE') at(e.day).book += e.amount;
-
-  return { rows: [...rows.values()].sort((a, b) => a.key.localeCompare(b.key)), byDay };
+  return [...rows.values()].sort((a, b) => a.day.localeCompare(b.day));
 }
 
 // ── Шапка ──
@@ -105,8 +110,6 @@ export const HOME_METRICS: MetricDef[] = [
 
 /** Выручка и чистый доход — главные строки, их выделяем */
 export const KEY_METRICS = new Set(['Выручка', 'Чистый доход']);
-
-// ── Что проверить ──
 
 // ── Числа по-русски ──
 
@@ -192,109 +195,191 @@ export const KEY_CARDS: KeyCard[] = [
 ];
 
 /** Строка под числом карточки: «▲ +12,8 % к прошлому», «без изменений», «без сравнения» */
-export function cardDelta(m: MetricDef, current: PeriodTotals, previous: PeriodTotals | null): { text: string; tone: Tone } {
+export function cardDelta(
+  m: MetricDef,
+  current: PeriodTotals,
+  previous: PeriodTotals | null,
+): { text: string; tone: Tone } {
   if (!previous) return { text: 'без сравнения', tone: 'neutral' };
   const d = deltaOf(m, m.get(current), m.get(previous));
   return { text: d.short === 'без изменений' ? d.short : `${d.short} к прошлому`, tone: d.tone };
 }
 
-// ── График выручки и чистого дохода ──
+// ── График выручки ──
 
-export type ChartUnit = 'day' | 'week' | 'month' | 'quarter';
+export type ChartUnit = 'day' | 'week' | 'month' | 'quarter' | 'year';
 
 export interface ChartPoint {
-  key: string;
-  label: string;
+  /** Дни, которые вошли в столбик, — оба включительно */
+  from: string;
+  to: string;
+  /** Подпись под столбиком, по строкам: «ноябрь», «2025» */
+  label: string[];
+  /** Она же короче — когда столбиков много и полная не помещается: «ноя» */
+  short: string[];
   revenue: number;
   net: number;
+  /** Отрезок ещё не закончился: столбик вырастет */
+  running: boolean;
 }
 
 export interface ChartSeries {
   unit: ChartUnit;
   points: ChartPoint[];
+  /** Деньги без даты: в итогах они есть, а на графике им нет места */
+  undated: { revenue: number; net: number };
+  /** Начало периода пустое и на графике пропущено; здесь — первый день после него */
+  emptyBefore: string | null;
 }
 
-/** Больше столбиков на странице A4 не прочитать — дальше крупнее шаг */
-const MAX_POINTS = 31;
-const MAX_MONTHS = 24;
-const MONTH_SHORT = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+/** Больше столбиков с числами на странице A4 не прочитать — дальше крупнее шаг */
+export const MAX_POINTS = 14;
+/** До двух месяцев — по неделям, дальше — по месяцам */
+const WEEKS_UP_TO_DAYS = 62;
+
+/** Имена месяцев: `in` — «сентябрь», `of` — «5 сентября» */
+interface MonthNames {
+  in: string[];
+  of: string[];
+}
+const list = (text: string): string[] => text.split(' ');
+const MONTH_SHORT = list('янв фев мар апр май июн июл авг сен окт ноя дек');
+const SHORT: MonthNames = { in: MONTH_SHORT, of: MONTH_SHORT };
+const FULL: MonthNames = {
+  in: list('январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь'),
+  of: list('января февраля марта апреля мая июня июля августа сентября октября ноября декабря'),
+};
+
+const nameIn = (names: string[], day: string): string => names[Number(day.slice(5, 7)) - 1];
+const minDay = (a: string, b: string): string => (a < b ? a : b);
+const maxDay = (a: string, b: string): string => (a > b ? a : b);
 
 function addDays(day: string, n: number): string {
   return new Date(Date.parse(`${day}T00:00:00.000Z`) + n * 86_400_000).toISOString().slice(0, 10);
 }
 
-function nextMonth(month: string): string {
-  const [y, m] = month.split('-').map(Number);
-  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+/** Последний день отрезка в `size` месяцев (1, 3 или 12), в который попал день */
+function endOfMonths(day: string, size: number): string {
+  const [y, m] = day.split('-').map(Number);
+  const last = Math.floor((m - 1) / size) * size + size;
+  return new Date(Date.UTC(y, last, 0)).toISOString().slice(0, 10);
+}
+
+/** «5 декабря», «1–7 декабря», «29 октября – 4 ноября» */
+function daysLabel(from: string, to: string, names: MonthNames): string {
+  const d = (day: string) => Number(day.slice(8, 10));
+  const m = (day: string) => nameIn(names.of, day);
+  if (from === to) return `${d(from)}${NBSP}${m(from)}`;
+  if (from.slice(0, 7) === to.slice(0, 7)) return `${d(from)}–${d(to)}${NBSP}${m(to)}`;
+  return `${d(from)}${NBSP}${m(from)} – ${d(to)}${NBSP}${m(to)}`;
+}
+
+/** «май», «апрель–июнь» */
+function monthsLabel(from: string, to: string, names: MonthNames): string {
+  const [a, b] = [nameIn(names.in, from), nameIn(names.in, to)];
+  return from.slice(0, 7) === to.slice(0, 7) ? a : `${a}–${b}`;
+}
+
+/** «сентября 2026» — для фразы «До сентября 2026 …» */
+export function monthYearOf(day: string): string {
+  return `${nameIn(FULL.of, day)} ${day.slice(0, 4)}`;
 }
 
 /**
- * Ряд для графика — из тех же строк, что лист «Динамика».
+ * Ряд для графика: немного крупных столбиков, чтобы его понял любой человек
+ * (решение владельца, 23.12.2026).
  *
- * В отличие от листа, здесь есть и пустые дни и месяцы: без них столбики
- * стоят вплотную, и провал в продажах на графике не виден. Записи без даты
- * в график не попадают — им нет места на оси времени.
+ * Шаг выбирается по длине периода: до двух недель — по дням, до двух месяцев —
+ * по неделям, дальше — по месяцам, кварталам и годам. Дней, которые ещё не
+ * наступили, на графике нет. Пустые отрезки внутри периода остаются: ноль
+ * продаж за неделю — это тоже ответ. Но пустые месяцы в начале (работа ещё не
+ * началась) пропускаем: восемь нулей подряд только мешают, о них говорит строка.
  */
-export function chartSeries(facts: Facts, rows: DayRow[], byDay: boolean): ChartSeries {
-  const dated = rows.filter((r) => r.key);
-  const value = (from: string, to: string) => {
-    const inside = dated.filter((r) => r.key >= from && r.key <= to);
-    return {
-      revenue: sum(inside.map((r) => r.revenue)),
-      net: sum(inside.map(netOf)),
-    };
+export function chartSeries(facts: Facts): ChartSeries {
+  const rows = dynamicsOf(facts);
+  const dated = rows.filter((r) => r.day);
+  const total = (part: DayRow[]) => ({
+    revenue: sum(part.map((r) => r.revenue)),
+    net: sum(part.map(netOf)),
+  });
+  const undated = total(rows.filter((r) => !r.day));
+
+  const start = facts.from ?? dated[0]?.day;
+  if (!start) return { unit: 'month', points: [], undated, emptyBefore: null };
+
+  // запись с датой вперёд (расход оплачен заранее) терять нельзя: в итогах она есть
+  const known = maxDay(facts.today, dated[dated.length - 1]?.day ?? '');
+  const periodEnd = facts.to ?? known;
+  const last = minDay(periodEnd, known);
+
+  const days = daysBetween(start, periodEnd) + 1;
+  const months =
+    (Number(periodEnd.slice(0, 4)) - Number(start.slice(0, 4))) * 12 +
+    Number(periodEnd.slice(5, 7)) -
+    Number(start.slice(5, 7)) +
+    1;
+  const unit: ChartUnit =
+    days <= MAX_POINTS
+      ? 'day'
+      : days <= WEEKS_UP_TO_DAYS
+        ? 'week'
+        : months <= MAX_POINTS
+          ? 'month'
+          : Math.ceil((months + 2) / 3) <= MAX_POINTS
+            ? 'quarter'
+            : 'year';
+
+  const MONTHS_IN = { month: 1, quarter: 3, year: 12 };
+  const naturalEnd = (day: string): string =>
+    unit === 'day' ? day : unit === 'week' ? addDays(day, 6) : endOfMonths(day, MONTHS_IN[unit]);
+
+  const manyYears = start.slice(0, 4) !== last.slice(0, 4);
+  const label = (from: string, end: string, names: MonthNames): string[] => {
+    const year = from.slice(0, 4);
+    if (unit === 'day' || unit === 'week') return [daysLabel(from, end, names)];
+    if (unit === 'month') {
+      // период начался или кончился посреди месяца — так и пишем: «15–30 сентября»
+      const whole = (from.endsWith('-01') || !facts.from) && end === endOfMonths(from, 1);
+      return [
+        whole ? nameIn(names.in, from) : daysLabel(from, end, names),
+        ...(manyYears ? [year] : []),
+      ];
+    }
+    if (unit === 'quarter') return [monthsLabel(from, end, names), year];
+    const cut = (facts.from && from.slice(5, 7) !== '01') || end.slice(5, 7) !== '12';
+    return [year, ...(cut ? [monthsLabel(from, end, names)] : [])];
   };
 
-  if (byDay && facts.from) {
-    const start = facts.from;
-    const end = facts.to ?? facts.today;
-    const days = Math.max(daysBetween(start, end) + 1, 1);
-    const step = days > MAX_POINTS ? 7 : 1;
-    const points: ChartPoint[] = [];
-    for (let i = 0; i < days; i += step) {
-      const from = addDays(start, i);
-      const to = addDays(start, Math.min(i + step, days) - 1);
-      points.push({ key: from, label: `${from.slice(8, 10)}.${from.slice(5, 7)}`, ...value(from, to) });
-    }
-    return { unit: step === 1 ? 'day' : 'week', points };
+  const points: ChartPoint[] = [];
+  for (let from = start; from <= last;) {
+    const natural = naturalEnd(from);
+    const end = minDay(natural, periodEnd);
+    const to = minDay(end, last);
+    const inside = dated.filter((r) => r.day >= from && r.day <= to);
+    // идущий месяц подписан целиком («декабрь»), а идущая неделя — прошедшими днями («22–23 декабря»)
+    const shown = unit === 'week' ? to : facts.to ? end : natural;
+    points.push({
+      from,
+      to,
+      label: label(from, shown, FULL),
+      short: label(from, shown, SHORT),
+      ...total(inside),
+      running:
+        from <= facts.today &&
+        (unit === 'day'
+          ? from === facts.today
+          : end > facts.today || (!facts.to && natural > facts.today)),
+    });
+    from = addDays(natural, 1);
   }
 
-  // по месяцам: от начала периода (или первой записи) до его конца
-  const first = [facts.from?.slice(0, 7), dated[0]?.key.slice(0, 7)].filter(Boolean).sort()[0];
-  if (!first) return { unit: 'month', points: [] };
-  const lastKnown = [(facts.to ?? facts.today).slice(0, 7), dated[dated.length - 1]?.key.slice(0, 7)]
-    .filter((m): m is string => !!m)
-    .sort()
-    .pop() as string;
-  const months: string[] = [];
-  for (let m = first; m <= lastKnown; m = nextMonth(m)) months.push(m);
-
-  const years = new Set(months.map((m) => m.slice(0, 4)));
-  const monthLabel = (m: string) =>
-    MONTH_SHORT[Number(m.slice(5, 7)) - 1] + (years.size > 1 ? ` ${m.slice(2, 4)}` : '');
-
-  if (months.length <= MAX_MONTHS) {
-    return {
-      unit: 'month',
-      points: months.map((m) => ({ key: m, label: monthLabel(m), ...value(m, `${m}-31`) })),
-    };
-  }
-
-  // больше двух лет — по кварталам
-  const quarters = new Map<string, ChartPoint>();
-  for (const m of months) {
-    const q = Math.floor((Number(m.slice(5, 7)) - 1) / 3) + 1;
-    const key = `${m.slice(0, 4)}-Q${q}`;
-    const v = value(m, `${m}-31`);
-    const point = quarters.get(key) ?? {
-      key,
-      label: `${['I', 'II', 'III', 'IV'][q - 1]} кв. ${m.slice(2, 4)}`,
-      revenue: 0,
-      net: 0,
-    };
-    point.revenue += v.revenue;
-    point.net += v.net;
-    quarters.set(key, point);
-  }
-  return { unit: 'quarter', points: [...quarters.values()] };
+  const firstDay = dated[0]?.day;
+  const skip =
+    unit === 'day' || unit === 'week' || !firstDay ? 0 : points.findIndex((p) => p.to >= firstDay);
+  return {
+    unit,
+    points: points.slice(Math.max(skip, 0)),
+    undated,
+    emptyBefore: skip > 0 ? points[skip].from : null,
+  };
 }

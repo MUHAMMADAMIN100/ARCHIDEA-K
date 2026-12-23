@@ -2,27 +2,20 @@ import { PeriodTotals } from './sheets';
 import {
   cardDelta,
   chartSeries,
-  DayRow,
+  MAX_POINTS,
   deltaOf,
   dynamicsOf,
   HOME_METRICS,
   KEY_CARDS,
   MINUS,
   money,
+  monthYearOf,
   NBSP,
   netOf,
   percent,
   periodText,
 } from './summary';
 import { expense, facts, order } from './test-facts';
-
-const row = (key: string, revenue: number, over: Partial<DayRow> = {}): DayRow => ({
-  key,
-  revenue,
-  cleaners: 0,
-  book: 0,
-  ...over,
-});
 
 const totals = (over: Partial<PeriodTotals> = {}): PeriodTotals => ({
   revenue: 1000,
@@ -43,92 +36,224 @@ const totals = (over: Partial<PeriodTotals> = {}): PeriodTotals => ({
 
 const metric = (label: string) => HOME_METRICS.find((m) => m.label === label)!;
 
-describe('график выручки и чистого дохода', () => {
-  it('месяц — по дням, пустые дни есть и равны нулю', () => {
-    const f = facts({ from: '2026-11-01', to: '2026-11-30' });
-    const s = chartSeries(f, [row('2026-11-03', 500, { cleaners: 100, book: 50 })], true);
-    expect(s.unit).toBe('day');
-    expect(s.points).toHaveLength(30);
-    expect(s.points[0]).toMatchObject({ key: '2026-11-01', label: '01.11', revenue: 0, net: 0 });
-    expect(s.points[2]).toMatchObject({ key: '2026-11-03', revenue: 500, net: 350 });
-    expect(s.points[29].label).toBe('30.11');
+describe('график выручки', () => {
+  /** Оплаченный заказ: сколько пришло и сколько начислено клинерам */
+  const paid = (closedDay: string | null, price: number, staffPay = 0) =>
+    order({ id: `${closedDay}-${price}`, closedDay, price, staffPay });
+  const labels = (f: Parameters<typeof facts>[0]) =>
+    chartSeries(facts(f)).points.map((p) => p.short.join(' ').replace(/\u00a0/g, ' '));
+
+  it('месяц — по неделям, числа месяца подписаны словами', () => {
+    const f = { from: '2026-11-01', to: '2026-11-30', today: '2026-12-23' };
+    expect(chartSeries(facts(f)).unit).toBe('week');
+    expect(labels(f)).toEqual(['1–7 ноя', '8–14 ноя', '15–21 ноя', '22–28 ноя', '29–30 ноя']);
   });
 
-  it('незаконченный период — до сегодняшнего дня', () => {
-    const f = facts({ from: '2026-11-25', to: null, today: '2026-12-01' });
-    const s = chartSeries(f, [], true);
-    expect(s.points.map((p) => p.key)).toEqual([
-      '2026-11-25',
-      '2026-11-26',
-      '2026-11-27',
-      '2026-11-28',
-      '2026-11-29',
-      '2026-11-30',
-      '2026-12-01',
+  it('идущий месяц: дней, которые не наступили, нет, неделя помечена как идущая', () => {
+    const f = { from: '2026-12-01', to: '2026-12-31', today: '2026-12-23' };
+    expect(labels(f)).toEqual(['1–7 дек', '8–14 дек', '15–21 дек', '22–23 дек']);
+    expect(chartSeries(facts(f)).points.map((p) => p.running)).toEqual([false, false, false, true]);
+  });
+
+  it('до двух недель — по дням, сегодняшний день помечен', () => {
+    const f = { from: '2026-11-28', to: '2026-12-11', today: '2026-12-02' };
+    const s = chartSeries(facts(f));
+    expect(s.unit).toBe('day');
+    expect(labels(f)).toEqual(['28 ноя', '29 ноя', '30 ноя', '1 дек', '2 дек']);
+    expect(s.points.map((p) => p.running)).toEqual([false, false, false, false, true]);
+  });
+
+  it('пятнадцать дней — уже по неделям', () => {
+    const f = { from: '2026-10-28', to: '2026-11-11', today: '2026-12-02' };
+    expect(labels(f)).toEqual(['28 окт – 3 ноя', '4–10 ноя', '11 ноя']);
+  });
+
+  it('год — по месяцам, до текущего', () => {
+    const f = { from: '2026-01-01', to: '2026-12-31', today: '2026-06-10' };
+    const s = chartSeries(facts(f));
+    expect(s.unit).toBe('month');
+    expect(labels(f)).toEqual(['янв', 'фев', 'мар', 'апр', 'май', 'июн']);
+    expect(s.points[5].running).toBe(true);
+    expect(s.points[4].running).toBe(false);
+  });
+
+  it('период с середины месяца — подписаны его настоящие дни', () => {
+    const f = { from: '2026-08-15', to: '2026-11-20', today: '2026-12-02' };
+    expect(labels(f)).toEqual(['15–31 авг', 'сен', 'окт', '1–20 ноя']);
+  });
+
+  it('всё время — с первой записи до текущего месяца, пустые месяцы на месте', () => {
+    const f = facts({
+      from: null,
+      to: null,
+      today: '2026-12-01',
+      orders: [paid('2026-06-10', 1000), paid('2026-09-05', 3000)],
+      entries: [expense({ day: '2026-09-07', amount: 500 })],
+    });
+    const s = chartSeries(f);
+    expect(s.unit).toBe('month');
+    expect(s.points.map((p) => p.short[0])).toEqual([
+      'июн',
+      'июл',
+      'авг',
+      'сен',
+      'окт',
+      'ноя',
+      'дек',
+    ]);
+    expect(s.points[1]).toMatchObject({ revenue: 0, net: 0 });
+    expect(s.points[3]).toMatchObject({ revenue: 3000, net: 2500 });
+    expect(s.points.map((p) => p.running)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
     ]);
   });
 
-  it('больше месяца по дням — по неделям, и ничего не теряется', () => {
-    const f = facts({ from: '2026-10-01', to: '2026-11-30' });
-    const rows = [row('2026-10-01', 100), row('2026-10-31', 200), row('2026-11-30', 300)];
-    const s = chartSeries(f, rows, true);
-    expect(s.unit).toBe('week');
-    expect(s.points).toHaveLength(9); // 61 день — 9 отрезков по 7 дней, последний короче
-    expect(s.points.reduce((a, p) => a + p.revenue, 0)).toBe(600);
-    expect(s.points[s.points.length - 1]).toMatchObject({ key: '2026-11-26', revenue: 300 });
+  it('два календарных года — год написан целиком, а не «ноя 25»', () => {
+    const f = { from: '2025-11-01', to: '2026-02-28', today: '2026-12-02' };
+    expect(labels(f)).toEqual(['ноя 2025', 'дек 2025', 'янв 2026', 'фев 2026']);
   });
 
-  it('всё время — по месяцам с первой записи до текущего, пропуски заполнены', () => {
-    const f = facts({ from: null, to: null, today: '2026-12-01' });
-    const rows = [row('2026-06', 1000), row('2026-09', 3000, { book: 500 })];
-    const s = chartSeries(f, rows, false);
-    expect(s.unit).toBe('month');
-    expect(s.points.map((p) => p.label)).toEqual(['июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']);
-    expect(s.points[1]).toMatchObject({ revenue: 0, net: 0 });
-    expect(s.points[3]).toMatchObject({ revenue: 3000, net: 2500 });
+  it('полные имена месяцев — в нужном падеже', () => {
+    const full = (f: Parameters<typeof facts>[0]) =>
+      chartSeries(facts(f)).points.map((p) => p.label.join(' ').replace(/\u00a0/g, ' '));
+    const today = '2026-12-23';
+    expect(full({ from: '2026-10-28', to: '2026-11-11', today })).toEqual([
+      '28 октября – 3 ноября',
+      '4–10 ноября',
+      '11 ноября',
+    ]);
+    expect(full({ from: '2026-08-15', to: '2026-12-31', today })).toEqual([
+      '15–31 августа',
+      'сентябрь',
+      'октябрь',
+      'ноябрь',
+      'декабрь',
+    ]);
   });
 
-  it('несколько лет — у месяца подписан год', () => {
-    const f = facts({ from: '2025-11-01', to: '2026-02-28' });
-    const s = chartSeries(f, [], false);
-    expect(s.points.map((p) => p.label)).toEqual(['ноя 25', 'дек 25', 'янв 26', 'фев 26']);
-  });
-
-  it('больше двух лет — по кварталам, суммы сходятся', () => {
-    const f = facts({ from: '2023-01-01', to: '2026-12-31' });
-    const rows = [row('2023-02', 10), row('2023-03', 20), row('2026-12', 40)];
-    const s = chartSeries(f, rows, false);
-    expect(s.unit).toBe('quarter');
-    expect(s.points).toHaveLength(16);
-    expect(s.points[0]).toMatchObject({ key: '2023-Q1', label: 'I кв. 23', revenue: 30 });
-    expect(s.points[15]).toMatchObject({ key: '2026-Q4', label: 'IV кв. 26', revenue: 40 });
-  });
-
-  it('записи без даты на ось времени не попадают', () => {
-    const f = facts({ from: null, to: null, today: '2026-12-01' });
-    const s = chartSeries(f, [row('', 999), row('2026-12', 5)], false);
-    expect(s.points).toEqual([{ key: '2026-12', label: 'дек', revenue: 5, net: 5 }]);
-  });
-
-  it('нет ни одной записи за всё время — пустой график, без ошибки', () => {
-    const f = facts({ from: null, to: null });
-    const s = chartSeries(f, [], false);
-    expect(s.points.every((p) => p.revenue === 0 && p.net === 0)).toBe(true);
-  });
-
-  it('чистый доход — как на экране: выручка минус клинеры минус книга расходов', () => {
+  it('год, а работа началась в сентябре — пустые месяцы в начале пропущены и названы', () => {
     const f = facts({
-      orders: [order({ price: 2500, staffPay: 330, guestPay: 70 })],
-      entries: [expense({ amount: 100 })],
+      from: '2026-01-01',
+      to: '2026-12-31',
+      today: '2026-12-23',
+      orders: [paid('2026-09-03', 1000), paid('2026-11-05', 2000)],
     });
-    const { rows } = dynamicsOf(f);
-    expect(rows.reduce((a, r) => a + netOf(r), 0)).toBe(2500 - 330 - 70 - 100);
+    const s = chartSeries(f);
+    // октябрь пустой, но он внутри — остаётся нулём
+    expect(s.points.map((p) => [p.label[0], p.revenue])).toEqual([
+      ['сентябрь', 1000],
+      ['октябрь', 0],
+      ['ноябрь', 2000],
+      ['декабрь', 0],
+    ]);
+    expect(s.emptyBefore).toBe('2026-09-01');
+    expect(monthYearOf(s.emptyBefore!)).toBe('сентября 2026');
+  });
+
+  it('пустую первую неделю месяца не прячем: это ответ, а не «ещё не работали»', () => {
+    const f = facts({
+      from: '2026-11-01',
+      to: '2026-11-30',
+      today: '2026-12-23',
+      orders: [paid('2026-11-20', 1000)],
+    });
+    expect(chartSeries(f).points.map((p) => p.revenue)).toEqual([0, 0, 1000, 0, 0]);
+    expect(chartSeries(f).emptyBefore).toBeNull();
+  });
+
+  it('несколько лет — кварталы месяцами, дальше годы; столбиков не больше 14', () => {
+    const three = { from: '2024-01-01', to: '2026-12-31', today: '2026-12-23' };
+    expect(chartSeries(facts(three)).unit).toBe('quarter');
+    expect(labels(three)).toHaveLength(12);
+    expect(labels(three)[0]).toBe('янв–мар 2024');
+    const five = { from: '2022-05-01', to: '2026-12-31', today: '2026-12-23' };
+    expect(chartSeries(facts(five)).unit).toBe('year');
+    expect(labels(five)).toEqual(['2022 май–дек', '2023', '2024', '2025', '2026']);
+  });
+
+  it('любая длина периода: столбиков от 1 до 14, без дыр и наложений, деньги не теряются', () => {
+    const start = Date.parse('2022-01-17T00:00:00Z');
+    const at = (n: number) => new Date(start + n * 86_400_000).toISOString().slice(0, 10);
+    for (let days = 1; days <= 1700; days += days < 130 ? 1 : 13) {
+      const to = at(days - 1);
+      const f = facts({
+        from: at(0),
+        to,
+        today: '2026-12-23',
+        orders: Array.from({ length: days }, (_, i) => paid(at(i), 100 + i, 30)),
+      });
+      const { points } = chartSeries(f);
+      expect(points.length).toBeGreaterThan(0);
+      expect(points.length).toBeLessThanOrEqual(MAX_POINTS);
+      expect(points[0].from).toBe(at(0));
+      expect(points[points.length - 1].to).toBe(to);
+      points.slice(1).forEach((p, i) => {
+        expect(Date.parse(p.from) - Date.parse(points[i].to)).toBe(86_400_000);
+      });
+      const want = f.orders.reduce((a, o) => a + o.price, 0);
+      expect(points.reduce((a, p) => a + p.revenue, 0)).toBe(want);
+      expect(points.reduce((a, p) => a + p.net, 0)).toBe(want - 30 * days);
+    }
+  });
+
+  it('«осталось» — как карточка «Чистый доход»: минус начисления клинерам и минус вся книга', () => {
+    const f = facts({
+      from: '2026-11-01',
+      to: '2026-11-30',
+      orders: [order({ closedDay: '2026-11-10', price: 2500, staffPay: 330, guestPay: 70 })],
+      entries: [
+        expense({ day: '2026-11-12', amount: 100 }),
+        expense({ day: '2026-11-25', amount: 900 }),
+      ],
+    });
+    expect(chartSeries(f).points.map((p) => p.net)).toEqual([0, 2000, 0, -900, 0]);
+    expect(dynamicsOf(f).reduce((a, r) => a + netOf(r), 0)).toBe(2500 - 330 - 70 - 1000);
+  });
+
+  it('расход датой вперёд не теряется — график дотягивается до него', () => {
+    const f = facts({
+      from: '2026-12-01',
+      to: '2026-12-31',
+      today: '2026-12-10',
+      entries: [expense({ day: '2026-12-25', amount: 700 })],
+    });
+    const { points } = chartSeries(f);
+    expect(points[points.length - 1]).toMatchObject({
+      to: '2026-12-25',
+      net: -700,
+      running: false,
+    });
+  });
+
+  it('оплаченный заказ без даты оплаты — отдельно, не на оси времени', () => {
+    const s = chartSeries(
+      facts({
+        from: null,
+        to: null,
+        today: '2026-12-01',
+        orders: [paid(null, 999), paid('2026-12-01', 5)],
+      }),
+    );
+    expect(s.points.map((p) => p.revenue)).toEqual([5]);
+    expect(s.undated).toEqual({ revenue: 999, net: 999 });
+  });
+
+  it('записей нет совсем или период ещё не начался — пустой график, без ошибки', () => {
+    expect(chartSeries(facts({ from: null, to: null })).points).toEqual([]);
+    expect(
+      chartSeries(facts({ from: '2027-01-01', to: '2027-01-31', today: '2026-12-23' })).points,
+    ).toEqual([]);
   });
 
   it('неоплаченный заказ в выручку графика не попадает', () => {
     const f = facts({ orders: [order({ inRevenue: false, price: 9999 })] });
-    const { rows } = dynamicsOf(f);
-    expect(rows.reduce((a, r) => a + r.revenue, 0)).toBe(0);
+    expect(chartSeries(f).points.every((p) => p.revenue === 0)).toBe(true);
   });
 });
 
@@ -215,7 +340,10 @@ describe('изменение к прошлому периоду', () => {
   it('подпись в карточке', () => {
     const revenue = metric('Выручка');
     expect(cardDelta(revenue, totals(), null)).toEqual({ text: 'без сравнения', tone: 'neutral' });
-    expect(cardDelta(revenue, totals(), totals())).toEqual({ text: 'без изменений', tone: 'neutral' });
+    expect(cardDelta(revenue, totals(), totals())).toEqual({
+      text: 'без изменений',
+      tone: 'neutral',
+    });
     expect(cardDelta(revenue, totals({ revenue: 1500 }), totals())).toEqual({
       text: `▲ +50,0${NBSP}% к прошлому`,
       tone: 'good',

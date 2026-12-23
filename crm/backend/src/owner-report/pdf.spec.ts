@@ -87,10 +87,16 @@ describe('PDF-отчёт — одна страница итогов', () => {
     expect(pages(pdf)).toBe(1);
   });
 
-  it('убыток, миллиарды и пять лет по кварталам — всё равно одна страница', async () => {
+  it('убыток, миллиарды и пять лет по годам — всё равно одна страница', async () => {
     const orders = Array.from({ length: 60 }, (_, i) => {
       const day = `${2022 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}-15`;
-      return order({ id: `o${i}`, closedDay: day, day, price: 1_000_000_000 + i, staffPay: 2_000_000_000 });
+      return order({
+        id: `o${i}`,
+        closedDay: day,
+        day,
+        price: 1_000_000_000 + i,
+        staffPay: 2_000_000_000,
+      });
     });
     const pdf = await buildPdf(
       input(
@@ -100,6 +106,25 @@ describe('PDF-отчёт — одна страница итогов', () => {
           previous: totals({ revenue: 0, net: 0 }),
         },
       ),
+    );
+    expectValidPdf(pdf);
+    expect(pages(pdf)).toBe(1);
+  });
+
+  it('самый тесный график: 14 дней, большие суммы, минусы, заказ без даты', async () => {
+    const orders = Array.from({ length: 14 }, (_, i) => {
+      const day = `2026-11-${String(i + 1).padStart(2, '0')}`;
+      return order({
+        id: `d${i}`,
+        day,
+        closedDay: day,
+        price: 1_234_567 * (i + 1),
+        staffPay: i % 2 ? 99_999_999 : 0,
+      });
+    });
+    orders.push(order({ id: 'none', closedDay: null }));
+    const pdf = await buildPdf(
+      input({ from: '2026-11-01', to: '2026-11-14', today: '2026-11-14', orders }),
     );
     expectValidPdf(pdf);
     expect(pages(pdf)).toBe(1);
@@ -117,7 +142,7 @@ describe('PDF-отчёт — одна страница итогов', () => {
   });
 });
 
-describe('подписи оси графика', () => {
+describe('короткие суммы', () => {
   it('коротко: тыс., млн, млрд', () => {
     expect(compact(62_400)).toBe(`62,4${NBSP}тыс.`);
     expect(compact(1_200_000)).toBe(`1,2${NBSP}млн`);
