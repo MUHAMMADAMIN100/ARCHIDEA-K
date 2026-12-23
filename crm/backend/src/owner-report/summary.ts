@@ -1,24 +1,21 @@
-import { groupBy, sum } from './checks/finding';
-import { LEVEL_ORDER } from './checks';
-import { daysBetween, Facts, Finding, Level, ru } from './facts';
+import { daysBetween, Facts, ru } from './facts';
 import { ComparedPeriod } from './period';
 import type { PeriodTotals } from './sheets';
 
 /*
- * Расчёты листа «Главное» — общие для Excel и PDF.
+ * Расчёты отчёта основателя — общие для Excel и PDF.
  *
- * Оба файла обязаны показывать одни и те же цифры: стоит одному считать
- * группу проверок или процент по-своему, и основатель увидит в PDF одно,
- * а в Excel другое. Поэтому всё, что попадает на «Главное», считается здесь
- * один раз, а файлы только раскладывают результат по-своему.
+ * Оба файла обязаны показывать одни и те же цифры и одни и те же подписи:
+ * стоит одному считать процент или «изменение к прошлому» по-своему, и
+ * основатель увидит в PDF одно, а в Excel другое. Поэтому всё считается
+ * здесь один раз, а файлы только раскладывают результат по-своему.
  */
+
+const sum = (values: number[]): number => values.reduce((a, v) => a + v, 0);
 
 export interface DayRow {
   key: string;
-  leads: number;
-  paid: number;
   revenue: number;
-  discounts: number;
   cleaners: number;
   book: number;
 }
@@ -34,18 +31,15 @@ export function dynamicsOf(facts: Facts): { rows: DayRow[]; byDay: boolean } {
     const key = day ? (byDay ? day : day.slice(0, 7)) : '';
     let row = rows.get(key);
     if (!row) {
-      row = { key, leads: 0, paid: 0, revenue: 0, discounts: 0, cleaners: 0, book: 0 };
+      row = { key, revenue: 0, cleaners: 0, book: 0 };
       rows.set(key, row);
     }
     return row;
   };
   for (const o of facts.orders) {
-    if (o.inFunnel) at(o.day).leads += 1;
     if (!o.inRevenue) continue;
     const row = at(o.closedDay);
-    row.paid += 1;
     row.revenue += o.price;
-    row.discounts += o.discount;
     row.cleaners += o.staffPay + o.guestPay;
   }
   for (const e of facts.entries) if (e.kind === 'EXPENSE') at(e.day).book += e.amount;
@@ -55,9 +49,15 @@ export function dynamicsOf(facts: Facts): { rows: DayRow[]; byDay: boolean } {
 
 // ── Шапка ──
 
-export function periodText(facts: Facts): string {
-  return facts.from || facts.to
-    ? `${facts.from ? ru(facts.from) : 'начало'} — ${facts.to ? ru(facts.to) : 'сегодня'}`
+/** Границы выбранного периода; null — без границы */
+export interface PeriodBounds {
+  from: string | null;
+  to: string | null;
+}
+
+export function periodText(p: PeriodBounds): string {
+  return p.from || p.to
+    ? `${p.from ? ru(p.from) : 'начало'} — ${p.to ? ru(p.to) : 'сегодня'}`
     : 'всё время';
 }
 
@@ -108,51 +108,94 @@ export const KEY_METRICS = new Set(['Выручка', 'Чистый доход']
 
 // ── Что проверить ──
 
-export const LEVELS: Level[] = ['HIGH', 'MEDIUM', 'LOW'];
+// ── Числа по-русски ──
 
-export const countLevel = (list: Finding[], level: Level): number =>
-  list.filter((f) => f.level === level).length;
+export const NBSP = '\u00a0';
+export const MINUS = '\u2212';
 
-export interface FindingGroup {
-  title: string;
-  count: number;
-  amount: number;
-  level: Level;
-  topic: string;
+/** «1 234 567», минус — настоящий, а не дефис */
+export function money(n: number): string {
+  const r = Math.round(n);
+  const digits = String(Math.abs(r)).replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
+  return (r < 0 ? MINUS : '') + digits;
 }
 
-/** «Где могут теряться деньги»: случаи одного вида — одной строкой, срочные сверху */
-export function findingGroups(findings: Finding[]): FindingGroup[] {
-  return groupBy(findings, (f) => f.title)
-    .map((list) => ({
-      title: list[0].title,
-      count: list.length,
-      amount: sum(list.map((f) => f.amount ?? 0)),
-      level: [...list].sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level])[0].level,
-      topic: list[0].topic,
-    }))
-    .sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || b.amount - a.amount);
+/** «31,9 %» — из доли единицы */
+export function percent(fraction: number, digits = 1): string {
+  const v = Math.round(fraction * 100 * 10 ** digits) / 10 ** digits;
+  const text = Math.abs(v).toFixed(digits).replace('.', ',');
+  return `${v < 0 ? MINUS : ''}${text}${NBSP}%`;
 }
 
-export interface PersonMarks {
-  who: string;
-  /** Отметок по срочности — в порядке LEVELS */
-  levels: number[];
-  total: number;
+export function valueText(m: MetricDef, v: number): string {
+  return m.kind === 'percent' ? percent(v) : money(v);
 }
 
-/** «С кем поговорить в первую очередь»: больше срочных — выше */
-export function findingPeople(findings: Finding[]): PersonMarks[] {
-  return groupBy(
-    findings.filter((f) => f.who),
-    (f) => f.who as string,
-  )
-    .map((list) => ({
-      who: list[0].who as string,
-      levels: LEVELS.map((l) => countLevel(list, l)),
-      total: list.length,
-    }))
-    .sort((a, b) => b.levels[0] - a.levels[0] || b.total - a.total);
+// ── Изменение к прошлому периоду ──
+
+export type Tone = 'good' | 'bad' | 'neutral';
+
+export interface Delta {
+  /** Для таблицы: «▲ +11 150 (+12,8 %)» */
+  text: string;
+  /** Для карточки: «▲ +12,8 %» */
+  short: string;
+  tone: Tone;
+}
+
+/**
+ * Изменение к прошлому периоду.
+ *
+ * У процентов — разница в пунктах: «рентабельность выросла на 10 %» при
+ * переходе с 30 % на 33 % сбивает с толку. Цвет — по смыслу показателя:
+ * рост расходов красный, рост выручки зелёный, зарплата — без цвета.
+ */
+export function deltaOf(m: MetricDef, now: number, was: number): Delta {
+  const diff = m.kind === 'percent' ? Math.round((now - was) * 1000) / 1000 : Math.round(now - was);
+  if (diff === 0) return { text: 'без изменений', short: 'без изменений', tone: 'neutral' };
+  const arrow = diff > 0 ? '▲' : '▼';
+  const sign = diff > 0 ? '+' : MINUS;
+  const tone: Tone = m.good === 0 ? 'neutral' : diff * m.good > 0 ? 'good' : 'bad';
+  if (m.kind === 'percent') {
+    const pts = `${sign}${(Math.abs(diff) * 100).toFixed(1).replace('.', ',')}${NBSP}п.п.`;
+    return { text: `${arrow} ${pts}`, short: `${arrow} ${pts}`, tone };
+  }
+  const rel = was !== 0 ? percent(Math.abs(diff) / Math.abs(was)) : null;
+  return {
+    text: `${arrow} ${sign}${money(Math.abs(diff))}${rel ? ` (${sign}${rel})` : ''}`,
+    short: rel ? `${arrow} ${sign}${rel}` : `${arrow} ${sign}${money(Math.abs(diff))}`,
+    tone,
+  };
+}
+
+// ── Четыре главные карточки ──
+
+export interface KeyCard {
+  metric: MetricDef;
+  /** Подпись под числом */
+  unit: string;
+  /** Цвет полоски сверху: деньги — зелёные, работа — синие, как плитки на экране */
+  accent: 'money' | 'work';
+}
+
+const metric = (label: string): MetricDef => {
+  const found = HOME_METRICS.find((m) => m.label === label);
+  if (!found) throw new Error(`нет показателя «${label}»`);
+  return found;
+};
+
+export const KEY_CARDS: KeyCard[] = [
+  { metric: metric('Выручка'), unit: 'сомони', accent: 'money' },
+  { metric: metric('Чистый доход'), unit: 'сомони', accent: 'money' },
+  { metric: metric('Рентабельность'), unit: 'от выручки', accent: 'work' },
+  { metric: metric('Оплаченных заказов'), unit: 'за период', accent: 'work' },
+];
+
+/** Строка под числом карточки: «▲ +12,8 % к прошлому», «без изменений», «без сравнения» */
+export function cardDelta(m: MetricDef, current: PeriodTotals, previous: PeriodTotals | null): { text: string; tone: Tone } {
+  if (!previous) return { text: 'без сравнения', tone: 'neutral' };
+  const d = deltaOf(m, m.get(current), m.get(previous));
+  return { text: d.short === 'без изменений' ? d.short : `${d.short} к прошлому`, tone: d.tone };
 }
 
 // ── График выручки и чистого дохода ──

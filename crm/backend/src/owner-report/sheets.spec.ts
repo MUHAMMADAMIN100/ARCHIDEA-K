@@ -1,52 +1,45 @@
 import { Workbook, Worksheet } from 'exceljs';
-import { runChecks } from './checks';
-import { Facts } from './facts';
-import { showValue } from './labels';
-import { buildReport, PeriodTotals, ReportInput } from './sheets';
-import {
-  audit,
-  deleted,
-  expense,
-  facts,
-  lead,
-  order,
-  payment,
-  report,
-  visit,
-} from './test-facts';
+import { buildReport, PeriodTotals, ReportInput, reportFileName } from './sheets';
+import { NBSP } from './summary';
 
 const totals = (over: Partial<PeriodTotals> = {}): PeriodTotals => ({
-  revenue: 2500,
-  cleaners: 330,
-  cleanersAccrued: 330,
-  staffPay: 0,
-  expenses: 100,
-  ownerExpenses: 0,
-  bookTotal: 100,
-  net: 2070,
-  paidOrders: 1,
-  average: 2500,
-  leads: 2,
-  conversion: 50,
-  rejected: 0,
-  discounts: 0,
+  revenue: 96000,
+  cleaners: 0,
+  staffPay: 3000,
+  expenses: 7000,
+  ownerExpenses: 1050,
+  net: 84950,
+  paidOrders: 23,
+  average: 4174,
+  leads: 25,
+  conversion: 88,
+  rejected: 3,
+  discounts: 2100,
   extras: 0,
   ...over,
 });
 
-async function build(f: Partial<Facts> = {}, over: Partial<ReportInput> = {}) {
-  const data = facts(f);
+const LAST_MONTH = totals({
+  revenue: 67900,
+  expenses: 8850,
+  ownerExpenses: 2950,
+  net: 53100,
+  paidOrders: 20,
+  average: 3395,
+  leads: 23,
+  conversion: 91,
+  rejected: 1,
+  discounts: 1100,
+});
+
+async function build(over: Partial<ReportInput> = {}): Promise<Workbook> {
   const input: ReportInput = {
-    facts: data,
-    findings: runChecks(data),
+    from: '2026-11-01',
+    to: '2026-11-30',
     current: totals(),
-    previous: totals({ revenue: 2000, net: 2300 }),
+    previous: LAST_MONTH,
     compared: { from: '2026-10-01', to: '2026-10-31', partial: false },
-    categories: [{ label: 'Транспорт', amount: 100, previous: 50 }],
-    extras: [{ label: 'Мойка окон', count: 2, amount: 600 }],
-    crmUrl: 'https://crm.example',
-    historyFrom: '2026-10-17',
-    createdAt: new Date('2026-12-01T05:00:00.000Z'),
+    createdAt: new Date('2026-12-23T10:03:00.000Z'),
     ...over,
   };
   const copy = new Workbook();
@@ -54,285 +47,167 @@ async function build(f: Partial<Facts> = {}, over: Partial<ReportInput> = {}) {
   return copy;
 }
 
-const honest: Partial<Facts> = {
-  orders: [order({ staffPay: 330, profit: 2170 }), lead()],
-  payments: [payment()],
-  entries: [expense()],
-  visits: [visit()],
-  reports: [
-    report({
-      workers: [{ name: 'Зарина', role: 'Бригадир', days: 1, rate: 330, fine: 0, extra: 0 }],
-    }),
-  ],
-};
+const home = (wb: Workbook) => wb.getWorksheet('Главное') as Worksheet;
 
-const sheet = (wb: Workbook, name: string) => wb.getWorksheet(name) as Worksheet;
-
-/** Все непустые строки листа простым текстом */
-function lines(ws: Worksheet): string[] {
-  const result: string[] = [];
-  ws.eachRow((row) => {
-    const cells: string[] = [];
-    row.eachCell((cell) => {
-      const v = cell.value as any;
-      cells.push(
-        v instanceof Date ? v.toISOString().slice(0, 10) : String(v?.text ?? v?.result ?? v),
-      );
-    });
-    result.push(cells.join(' | '));
-  });
-  return result;
+/** Номер строки, где в первом столбце стоит этот текст */
+function rowOf(ws: Worksheet, text: string): number {
+  for (let i = 1; i <= ws.rowCount; i++) if (ws.getCell(i, 1).value === text) return i;
+  throw new Error(`нет строки «${text}»`);
 }
 
-describe('листы отчёта', () => {
-  it('все листы на месте, и на каждый ведёт ссылка с «Главного»', async () => {
-    const wb = await build(honest);
-    const names = wb.worksheets.map((w) => w.name);
-    expect(names).toEqual([
-      'Главное',
-      'Проверить',
-      'Динамика',
-      'Заказы',
-      'Долги',
-      'Оплаты',
-      'Доходы и расходы',
-      'Менеджеры',
-      'Потерянные заявки',
-      'Клинеры',
-      'Выезды',
-      'Смены',
-      'Штрафы и премии',
-      'Ведомости',
-      'Услуги и источники',
-      'Клиенты',
-      'Изменения',
-      'Удалённое',
+/** Строка таблицы «Итоги»: значения столбцов B…E */
+function line(ws: Worksheet, label: string) {
+  const r = rowOf(ws, label);
+  return [2, 3, 4, 5].map((c) => ws.getCell(r, c));
+}
+
+const allText = (ws: Worksheet) => {
+  const out: string[] = [];
+  ws.eachRow((r) => r.eachCell((c) => out.push(String(c.value))));
+  return out.join('\n');
+};
+
+describe('Excel — один лист итогов', () => {
+  it('в книге только лист «Главное»', async () => {
+    const wb = await build();
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['Главное']);
+  });
+
+  it('шапка: название, период, сравнение и дата создания', async () => {
+    const ws = home(await build());
+    expect(ws.getCell('A1').value).toBe('Отчёт основателя — Archidea Cleaning');
+    expect(ws.getCell('A2').value).toBe('Период: 01.11.2026 — 30.11.2026');
+    expect(String(ws.getCell('A3').value)).toBe('Сравнение с периодом 01.10.2026 — 31.10.2026.');
+    expect(String(ws.getCell('A4').value)).toContain('Отчёт создан 23.12.2026 15:03');
+  });
+
+  it('четыре карточки — настоящие числа и изменение к прошлому', async () => {
+    const ws = home(await build());
+    const r = rowOf(ws, 'ВЫРУЧКА');
+    expect([1, 2, 3, 4].map((c) => ws.getCell(r, c).value)).toEqual([
+      'ВЫРУЧКА',
+      'ЧИСТЫЙ ДОХОД',
+      'РЕНТАБЕЛЬНОСТЬ',
+      'ОПЛАЧЕННЫХ ЗАКАЗОВ',
     ]);
-    const formulas = new Set<string>();
-    sheet(wb, 'Главное').eachRow((row) =>
-      row.eachCell((cell) => {
-        if (cell.formula) formulas.add(cell.formula);
-      }),
-    );
-    for (const name of names.slice(1)) {
-      expect([...formulas]).toContain(`HYPERLINK("#'${name}'!A1","${name}")`);
-    }
+    expect(ws.getCell(r + 1, 1).value).toBe(96000);
+    expect(ws.getCell(r + 1, 2).value).toBe(84950);
+    expect(ws.getCell(r + 1, 3).value).toBeCloseTo(84950 / 96000);
+    expect(ws.getCell(r + 1, 3).numFmt).toContain('%');
+    expect(ws.getCell(r + 1, 4).value).toBe(23);
+    expect(ws.getCell(r + 2, 1).value).toBe('сомони');
+    expect(ws.getCell(r + 3, 1).value).toBe(`▲ +41,4${NBSP}% к прошлому`);
+    expect(ws.getCell(r + 3, 3).value).toBe(`▲ +10,3${NBSP}п.п. к прошлому`);
   });
 
-  it('переходы между листами — функцией Excel, а не внешней ссылкой', async () => {
-    // внешнюю ссылку на лист библиотека записывает с ошибкой, и Excel её не открывает
-    const wb = await build(honest);
-    const outside: string[] = [];
-    for (const ws of wb.worksheets) {
-      ws.eachRow((row) =>
-        row.eachCell((cell) => {
-          if (cell.hyperlink && !cell.hyperlink.startsWith('https://')) {
-            outside.push(`${ws.name}: ${cell.hyperlink}`);
-          }
-        }),
-      );
-    }
-    expect(outside).toEqual([]);
-  });
-
-  it('файл открывается на «Главном»', async () => {
-    const wb = await build(honest);
-    expect(wb.views[0]).toMatchObject({ activeTab: 0, firstSheet: 0 });
-  });
-
-  it('пустой период тоже открывается', async () => {
-    const wb = await build(
-      {},
-      {
-        current: totals({ revenue: 0, cleanersAccrued: 0, bookTotal: 0, net: 0 }),
-        categories: [],
-        extras: [],
-      },
-    );
-    expect(lines(sheet(wb, 'Проверить')).join('\n')).toContain('Проверять нечего');
-    expect(lines(sheet(wb, 'Главное')).join('\n')).not.toContain('Не сходится');
-  });
-});
-
-describe('главный лист', () => {
-  it('видно изменение к прошлому периоду', async () => {
-    const all = lines(sheet(await build(honest), 'Главное'));
-    expect(all).toContain('Выручка | 2500 | 2000 | 500 | 0.25');
-    expect(all).toContain('Чистый доход | 2070 | 2300 | -230 | -0.1');
-    expect(all.join('\n')).toContain('01.10.2026 — 31.10.2026');
-  });
-
-  it('у процентов разница показана в процентных пунктах', async () => {
-    const ws = sheet(
-      await build(honest, { previous: totals({ conversion: 40 }) }),
-      'Главное',
-    );
-    let checked = false;
-    ws.eachRow((row) => {
-      if (row.getCell(1).value !== 'Конверсия в оплату') return;
-      checked = true;
-      expect(row.getCell(4).value).toBeCloseTo(10);
-      expect(row.getCell(4).numFmt).toContain('п.п.');
-      expect(row.getCell(2).numFmt).toContain('%');
-    });
-    expect(checked).toBe(true);
-  });
-
-  it('для всего времени сравнения нет, и об этом сказано', async () => {
-    const wb = await build(
-      { ...honest, from: null, to: null },
-      { previous: null, compared: null },
-    );
-    const all = lines(sheet(wb, 'Главное'));
-    expect(all.join('\n')).toContain('Сравнения нет');
-    expect(all).toContain('Выручка | 2500');
-  });
-
-  it('про незаконченный период сказано, что сравниваются одинаковые дни', async () => {
-    const wb = await build(honest, {
-      compared: { from: '2026-11-01', to: '2026-11-01', partial: true },
-    });
-    expect(lines(sheet(wb, 'Главное')).join('\n')).toContain('период ещё не закончился');
-  });
-
-  it('итоги листов сверяются с экраном', async () => {
-    const ok = lines(sheet(await build(honest), 'Главное'));
-    expect(ok.filter((l) => l.endsWith('Сходится'))).toHaveLength(4);
-
-    const bad = lines(
-      sheet(await build(honest, { current: totals({ revenue: 9999 }) }), 'Главное'),
-    );
-    expect(bad.filter((l) => l.includes('Не сходится'))).toEqual([
-      'Выручка: лист «Заказы» | 9999 | 2500 | Не сходится: -7499',
+  it('итоги — все 14 показателей, со сравнением', async () => {
+    const ws = home(await build());
+    const head = rowOf(ws, 'Показатель');
+    expect([1, 2, 3, 4, 5].map((c) => ws.getCell(head, c).value)).toEqual([
+      'Показатель',
+      'За период',
+      'Прошлый период',
+      'Изменение',
+      'Изменение, %',
     ]);
+    const labels = Array.from({ length: 14 }, (_, i) => ws.getCell(head + 1 + i, 1).value);
+    expect(labels).toEqual([
+      'Выручка',
+      'ЗП клинеров',
+      'ЗП и премии сотрудников',
+      'Все расходы',
+      'Расходы Анисы',
+      'Чистый доход',
+      'Рентабельность',
+      'Оплаченных заказов',
+      'Средний чек',
+      'Всего обращений',
+      'Конверсия в оплату',
+      'Отказы',
+      'Скидки',
+      'Доп. услуги',
+    ]);
+    const [now, was, diff, pct] = line(ws, 'Выручка');
+    expect([now.value, was.value, diff.value]).toEqual([96000, 67900, 28100]);
+    expect(pct.value).toBeCloseTo(28100 / 67900);
   });
 
-  it('случаи сложены по названию, с числом и суммой', async () => {
-    const wb = await build({
-      orders: [
-        order({ discount: 100, priceBefore: 2600 }),
-        order({ id: 'o2', clientId: 'k2', discount: 300, priceBefore: 2800 }),
-      ],
+  it('у процентов изменение — в пунктах, без «процента от процента»', async () => {
+    const ws = home(await build());
+    const [now, was, diff, pct] = line(ws, 'Конверсия в оплату');
+    expect([now.value, was.value]).toEqual([0.88, 0.91]);
+    expect(diff.value).toBe(-3);
+    expect(diff.numFmt).toContain('п.п.');
+    expect(pct.value).toBe('—');
+  });
+
+  it('цвет изменения — по смыслу: меньше расходов — зелёный, больше отказов — красный', async () => {
+    const ws = home(await build());
+    const green = 'FF2E7D32';
+    const red = 'FFC62828';
+    expect(line(ws, 'Все расходы')[2].font?.color?.argb).toBe(green);
+    expect(line(ws, 'Все расходы')[2].value).toBe(-1850);
+    expect(line(ws, 'Отказы')[2].font?.color?.argb).toBe(red);
+    expect(line(ws, 'Выручка')[2].font?.color?.argb).toBe(green);
+    // формат без автоматического красного: иначе снижение расходов покрасилось бы в красный
+    expect(line(ws, 'Все расходы')[2].numFmt).not.toContain('[Red]');
+  });
+
+  it('за всё время сравнения нет — так и сказано, столбцов сравнения нет', async () => {
+    const ws = home(await build({ from: null, to: null, previous: null, compared: null }));
+    expect(ws.getCell('A2').value).toBe('Период: всё время');
+    expect(String(ws.getCell('A3').value)).toContain('Сравнения нет');
+    const head = rowOf(ws, 'Показатель');
+    expect(ws.getCell(head, 2).value).toBe('За период');
+    expect(ws.getCell(head, 3).value).toBeNull();
+    expect(ws.getCell(rowOf(ws, 'ВЫРУЧКА') + 3, 1).value).toBe('без сравнения');
+  });
+
+  it('незаконченный период — сказано, что сравниваются одинаковые дни', async () => {
+    const ws = home(
+      await build({ to: null, compared: { from: '2026-10-01', to: '2026-10-22', partial: true } }),
+    );
+    expect(String(ws.getCell('A3').value)).toContain('взято столько же дней');
+  });
+
+  it('пустой период открывается, нули — нулями', async () => {
+    const zero = totals({
+      revenue: 0,
+      staffPay: 0,
+      expenses: 0,
+      ownerExpenses: 0,
+      net: 0,
+      paidOrders: 0,
+      average: 0,
+      leads: 0,
+      conversion: 0,
+      rejected: 0,
+      discounts: 0,
     });
-    expect(lines(sheet(wb, 'Главное'))).toContain('Скидка | 2 | 400 | Проверить | Цены и скидки');
+    const ws = home(await build({ current: zero, previous: zero }));
+    expect(line(ws, 'Выручка')[0].value).toBe(0);
+    expect(line(ws, 'Рентабельность')[0].value).toBe(0);
+    expect(ws.getCell(rowOf(ws, 'ВЫРУЧКА') + 3, 1).value).toBe('без изменений');
+  });
+
+  it('убыток — отрицательным числом, красным форматом', async () => {
+    const ws = home(await build({ current: totals({ net: -3200 }) }));
+    const [net] = line(ws, 'Чистый доход');
+    expect(net.value).toBe(-3200);
+    expect(net.numFmt).toContain('[Red]');
+  });
+
+  it('в файле нет заказов, клиентов и телефонов', async () => {
+    const text = allText(home(await build()));
+    expect(text).not.toMatch(/\+992|Телефон|Клиент|Проверить/);
   });
 });
 
-describe('содержимое листов', () => {
-  /** Итог столбца над шапкой */
-  function total(ws: Worksheet, title: string): number {
-    for (let r = 1; r <= ws.rowCount; r++) {
-      for (let c = 1; c <= ws.columnCount; c++) {
-        if (ws.getCell(r, c).value === title && r > 1) {
-          const v = ws.getCell(r - 1, c).value as any;
-          // готовый ноль библиотека не записывает — Excel посчитает его сам
-          return typeof v === 'number' ? v : (v?.result ?? 0);
-        }
-      }
-    }
-    throw new Error(`нет столбца «${title}»`);
-  }
-
-  it('итоги листов равны цифрам экрана', async () => {
-    const wb = await build(honest);
-    expect(total(sheet(wb, 'Заказы'), 'Выручка')).toBe(2500);
-    expect(total(sheet(wb, 'Выезды'), 'Вошло в ЗП клинеров')).toBe(330);
-    expect(total(sheet(wb, 'Доходы и расходы'), 'Расход')).toBe(100);
-    expect(total(sheet(wb, 'Динамика'), 'Чистый доход')).toBe(2070);
-    expect(total(sheet(wb, 'Менеджеры'), 'Выручка')).toBe(2500);
-    expect(total(sheet(wb, 'Клиенты'), 'Выручка')).toBe(2500);
-  });
-
-  it('в «Заказах» только выбранный период, а старый долг — на листе «Долги»', async () => {
-    const old = lead({
-      id: 'old',
-      clientName: 'Старый должник',
-      stage: 'DONE',
-      day: '2026-10-01',
-      cleaningStart: '2026-10-05',
-      cleaningEnd: '2026-10-05',
-      inFunnel: false,
-      debt: 700,
-    });
-    const wb = await build({ ...honest, orders: [...(honest.orders ?? []), old] });
-    expect(lines(sheet(wb, 'Заказы')).join('\n')).not.toContain('Старый должник');
-    expect(lines(sheet(wb, 'Долги')).join('\n')).toContain('Старый должник');
-    expect(total(sheet(wb, 'Долги'), 'Долг')).toBe(700);
-  });
-
-  it('у неоплаченного заказа нет выручки и прибыли', async () => {
-    const ws = sheet(await build({ orders: [lead()] }), 'Заказы');
-    expect(total(ws, 'Выручка')).toBe(0);
-    expect(total(ws, 'Прибыль')).toBe(0);
-    expect(total(ws, 'Осталось оплатить')).toBe(2500);
-  });
-
-  it('потерянные заявки — это отказы и заявки без движения', async () => {
-    const wb = await build({
-      orders: [
-        lead({ id: 'a', clientName: 'Отказ', stage: 'REJECTED', rejectionReason: 'дорого' }),
-        lead({ id: 'b', clientName: 'Забытый', lastTouchDay: '2026-11-01' }),
-        lead({ id: 'c', clientName: 'В работе' }),
-      ],
-    });
-    const text = lines(sheet(wb, 'Потерянные заявки')).join('\n');
-    expect(text).toContain('дорого');
-    expect(text).toContain('Забытый');
-    expect(text).not.toContain('В работе |');
-  });
-
-  it('с отметки открывается карточка заказа', async () => {
-    const ws = sheet(
-      await build({ orders: [order({ discount: 600, priceBefore: 3100 })] }),
-      'Проверить',
-    );
-    const links: string[] = [];
-    ws.eachRow((row) =>
-      row.eachCell((cell) => {
-        const link = (cell.value as any)?.hyperlink;
-        if (link) links.push(link);
-      }),
-    );
-    expect(links).toContain('https://crm.example/funnel?order=o1');
-  });
-
-  it('история показана словами, а о сроке хранения сказано', async () => {
-    const wb = await build({
-      audit: [
-        audit({
-          changes: [
-            { field: 'managerId', label: 'Ответственный менеджер', before: 'm1', after: 's1' },
-            { field: 'discount', label: 'Скидка', before: '0', after: '500' },
-          ],
-        }),
-      ],
-    });
-    const text = lines(sheet(wb, 'Изменения')).join('\n');
-    expect(text).toContain('Муслим | Ибодат');
-    expect(text).toContain('Скидка | 0 | 500');
-    expect(text).toContain('с 17.10.2026');
-  });
-
-  it('если часть периода старше истории, об этом предупреждают', async () => {
-    const text = lines(sheet(await build({ from: '2026-01-01' }), 'Изменения')).join('\n');
-    expect(text).toContain('Более ранние изменения уже удалены');
-  });
-
-  it('удалённое показано с суммой и причиной', async () => {
-    const text = lines(sheet(await build({ deleted: [deleted()] }), 'Удалённое')).join('\n');
-    expect(text).toContain('дубль');
-    expect(text).toContain('2500');
-  });
-});
-
-describe('значения из истории', () => {
-  it('коды, даты и идентификаторы заменяются словами', () => {
-    expect(showValue('role', 'DIRECTOR')).toBe('Руководитель');
-    expect(showValue('stage', 'DONE')).toBe('К оплате');
-    expect(showValue('managerId', 'm1', new Map([['m1', 'Муслим']]))).toBe('Муслим');
-    expect(showValue('createdAt', '2026-11-30T20:15:00.000Z')).toBe('01.12.2026 01:15');
-    expect(showValue('passwordHash', '***')).toBe('скрыто');
-    expect(showValue('discount', null)).toBe('—');
-    expect(showValue('discount', '500')).toBe('500');
+describe('имя файла', () => {
+  const at = new Date('2026-12-23T10:03:00.000Z');
+  it('за период и за всё время', () => {
+    expect(reportFileName('2026-11-01', '2026-11-30', at)).toBe('Отчёт Archidea 01.11.2026-30.11.2026.xlsx');
+    expect(reportFileName(undefined, undefined, at, 'pdf')).toBe('Отчёт Archidea за всё время (23.12.2026).pdf');
+    expect(reportFileName('2026-12-01', undefined, at, 'pdf')).toBe('Отчёт Archidea 01.12.2026-23.12.2026.pdf');
   });
 });

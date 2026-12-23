@@ -1,33 +1,38 @@
 import { join } from 'path';
 import PDFDocument from 'pdfkit';
 import { formatDateTime } from '../common/time/dushanbe';
-import { Level } from './facts';
+import { Facts } from './facts';
 import { ReportInput } from './sheets';
 import {
+  cardDelta,
   chartSeries,
   ChartSeries,
   comparisonText,
-  countLevel,
+  deltaOf,
   dynamicsOf,
-  findingGroups,
-  findingPeople,
   HOME_METRICS,
+  KEY_CARDS,
   KEY_METRICS,
-  LEVELS,
-  MetricDef,
+  MINUS,
+  NBSP,
   periodText,
+  Tone,
+  valueText,
 } from './summary';
-import { LEVEL_LABEL } from './workbook';
 
 /*
- * Отчёт основателя в PDF — лист «Главное», оформленный для чтения и печати.
+ * Отчёт основателя в PDF — одна страница итогов, оформленная для чтения и печати.
  *
- * Решения владельца (23.12.2026): только «Главное»; сверху четыре крупные
- * карточки и таблица всех итогов; два графика — выручка с чистым доходом
- * по времени и расходы по статьям; сверки с экраном и списка листов нет.
- * Цифры — из тех же расчётов, что Excel (summary.ts), поэтому файлы
- * между собой и с экраном «Аналитика» не расходятся.
+ * Решения владельца (23.12.2026): шапка с логотипом и периодом, четыре
+ * крупные карточки, таблица всех итогов и график выручки с чистым доходом —
+ * и больше ничего. Цифры — из тех же расчётов, что Excel (summary.ts),
+ * поэтому файлы между собой и с экраном «Аналитика» не расходятся.
  */
+
+/** Для PDF нужны ещё заказы и расходы по дням — из них строится график */
+export interface PdfInput extends ReportInput {
+  facts: Facts;
+}
 
 const ASSETS = join(__dirname, '..', '..', 'assets');
 const FONT = {
@@ -61,33 +66,11 @@ const C = {
   white: '#ffffff',
   green: '#15803d',
   greenBar: '#10b981',
-  greenSoft: '#e7f6ee',
   red: '#c62828',
   redBar: '#ef4444',
 };
 
-const LEVEL_STYLE: Record<Level, { fill: string; text: string; dot: string }> = {
-  HIGH: { fill: '#fde4e4', text: '#b42318', dot: '#e5484d' },
-  MEDIUM: { fill: '#ffecd1', text: '#9a5b00', dot: '#f59e0b' },
-  LOW: { fill: '#fff6cc', text: '#7a6200', dot: '#e3b505' },
-};
-
 // ── Числа по-русски ──
-
-const NBSP = '\u00a0';
-const MINUS = '\u2212';
-
-export function money(n: number): string {
-  const r = Math.round(n);
-  const digits = String(Math.abs(r)).replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
-  return (r < 0 ? MINUS : '') + digits;
-}
-
-export function percent(fraction: number, digits = 1): string {
-  const v = Math.round(fraction * 100 * 10 ** digits) / 10 ** digits;
-  const text = Math.abs(v).toFixed(digits).replace('.', ',');
-  return `${v < 0 ? MINUS : ''}${text}${NBSP}%`;
-}
 
 /** Короткая подпись оси: «250 тыс.», «1,2 млн» */
 export function compact(n: number): string {
@@ -98,43 +81,6 @@ export function compact(n: number): string {
   if (a >= 1_000_000) return `${sign}${trim(a / 1_000_000)}${NBSP}млн`;
   if (a >= 1_000) return `${sign}${trim(a / 1_000)}${NBSP}тыс.`;
   return `${sign}${Math.round(a)}`;
-}
-
-function valueText(m: MetricDef, v: number): string {
-  return m.kind === 'percent' ? percent(v) : money(v);
-}
-
-type Tone = 'good' | 'bad' | 'neutral';
-
-interface Delta {
-  text: string;
-  short: string;
-  tone: Tone;
-}
-
-/**
- * Изменение к прошлому периоду.
- *
- * У процентов — разница в пунктах: «рентабельность выросла на 10 %» при
- * переходе с 30 % на 33 % сбивает с толку. Цвет — по смыслу показателя:
- * рост расходов красный, рост выручки зелёный, зарплата — без цвета.
- */
-export function deltaOf(m: MetricDef, now: number, was: number): Delta {
-  const diff = m.kind === 'percent' ? Math.round((now - was) * 1000) / 1000 : Math.round(now - was);
-  if (diff === 0) return { text: 'без изменений', short: 'без изменений', tone: 'neutral' };
-  const arrow = diff > 0 ? '▲' : '▼';
-  const sign = diff > 0 ? '+' : MINUS;
-  const tone: Tone = m.good === 0 ? 'neutral' : diff * m.good > 0 ? 'good' : 'bad';
-  if (m.kind === 'percent') {
-    const pts = `${sign}${(Math.abs(diff) * 100).toFixed(1).replace('.', ',')}${NBSP}п.п.`;
-    return { text: `${arrow} ${pts}`, short: `${arrow} ${pts}`, tone };
-  }
-  const rel = was !== 0 ? percent(Math.abs(diff) / Math.abs(was)) : null;
-  return {
-    text: `${arrow} ${sign}${money(Math.abs(diff))}${rel ? ` (${sign}${rel})` : ''}`,
-    short: rel ? `${arrow} ${sign}${rel}` : `${arrow} ${sign}${money(Math.abs(diff))}`,
-    tone,
-  };
 }
 
 const TONE_COLOR: Record<Tone, string> = { good: C.green, bad: C.red, neutral: C.ink500 };
@@ -153,8 +99,6 @@ interface Cell {
   text: string;
   color?: string;
   font?: 'regular' | 'semibold' | 'bold';
-  /** Ячейка-плашка срочности */
-  level?: Level;
 }
 
 class Layout {
@@ -225,13 +169,6 @@ class Layout {
     this.y += 4;
   }
 
-  note(value: string): void {
-    const h = this.heightOf(value, 8, W);
-    this.ensure(h + 4);
-    this.text(value, M, this.y, { size: 8, color: C.ink500, width: W, wrap: true });
-    this.y += h + 4;
-  }
-
   /** Таблица: шапка повторяется на новой странице, строки переносятся целиком */
   table(columns: Column[], rows: Cell[][], opts: { boldRows?: Set<number> } = {}): void {
     const { doc } = this;
@@ -262,15 +199,14 @@ class Layout {
     const rowHeight = (row: Cell[], bold: boolean) =>
       Math.max(
         18.5,
-        ...row.map((cell, i) =>
-          cell.level
-            ? 19
-            : this.heightOf(
-                cell.text,
-                8.6,
-                columns[i].width - pad * 2,
-                cell.font ?? (bold ? 'semibold' : 'regular'),
-              ) + 7,
+        ...row.map(
+          (cell, i) =>
+            this.heightOf(
+              cell.text,
+              8.6,
+              columns[i].width - pad * 2,
+              cell.font ?? (bold ? 'semibold' : 'regular'),
+            ) + 7,
         ),
       );
 
@@ -287,20 +223,15 @@ class Layout {
       let x = M;
       row.forEach((cell, i) => {
         const col = columns[i];
-        if (cell.level) {
-          // значок — на уровне первой строки текста, а не посередине высокой строки
-          this.badge(cell.level, x + pad, this.y + Math.min((h - 14) / 2, 2.5), col.width - pad * 2, col.align);
-        } else {
-          this.text(cell.text, x + pad, this.y + 4, {
-            size: 8.6,
-            font: cell.font ?? (bold ? 'semibold' : 'regular'),
-            color: cell.color ?? C.ink800,
-            width: col.width - pad * 2,
-            align: col.align ?? 'left',
-            wrap: true,
-            tnum: col.align === 'right',
-          });
-        }
+        this.text(cell.text, x + pad, this.y + 4, {
+          size: 8.6,
+          font: cell.font ?? (bold ? 'semibold' : 'regular'),
+          color: cell.color ?? C.ink800,
+          width: col.width - pad * 2,
+          align: col.align ?? 'left',
+          wrap: true,
+          tnum: col.align === 'right',
+        });
         x += col.width;
       });
       this.y += h;
@@ -316,26 +247,11 @@ class Layout {
     this.y += 8;
   }
 
-  /** Плашка срочности: цветной фон и точка, как в CRM */
-  badge(level: Level, x: number, y: number, width: number, align: Column['align'] = 'left'): void {
-    const { doc } = this;
-    const s = LEVEL_STYLE[level];
-    const label = LEVEL_LABEL[level];
-    doc.font('semibold').fontSize(7.5);
-    const w = Math.min(width, doc.widthOfString(label) + 20);
-    const left = align === 'center' ? x + (width - w) / 2 : align === 'right' ? x + width - w : x;
-    doc.save().roundedRect(left, y, w, 14, 7).fill(s.fill).restore();
-    doc.save().circle(left + 7, y + 7, 2.2).fill(s.dot).restore();
-    this.text(label, left + 12, y + 3.4, { size: 7.5, font: 'semibold', color: s.text, width: w - 14 });
-  }
-
   /** Пустой раздел — честной строкой, а не пустым местом */
-  empty(value: string, tone: 'good' | 'muted' = 'muted'): void {
+  empty(value: string): void {
     this.ensure(34);
-    const fill = tone === 'good' ? C.greenSoft : C.zebra;
-    const color = tone === 'good' ? C.green : C.ink500;
-    this.doc.save().roundedRect(M, this.y, W, 28, 6).fill(fill).restore();
-    this.text(value, M + 12, this.y + 9, { size: 9, font: 'semibold', color, width: W - 24 });
+    this.doc.save().roundedRect(M, this.y, W, 28, 6).fill(C.zebra).restore();
+    this.text(value, M + 12, this.y + 9, { size: 9, font: 'semibold', color: C.ink500, width: W - 24 });
     this.y += 36;
   }
 }
@@ -353,7 +269,7 @@ function header(l: Layout, input: ReportInput): void {
   const rw = 210;
   const rx = M + W - rw;
   l.text('ПЕРИОД', rx, l.y + 2, { size: 7, font: 'semibold', color: C.ink400, width: rw, align: 'right' });
-  const period = periodText(input.facts);
+  const period = periodText(input);
   l.text(period === 'всё время' ? 'Всё время' : period, rx, l.y + 13, {
     size: 12,
     font: 'bold',
@@ -381,26 +297,24 @@ function header(l: Layout, input: ReportInput): void {
 /** Четыре главные карточки — как плитки на экране «Аналитика» */
 function cards(l: Layout, input: ReportInput): void {
   const { doc } = l;
-  const picks: { label: string; unit: string; accent: string }[] = [
-    { label: 'Выручка', unit: 'сомони', accent: C.greenBar },
-    { label: 'Чистый доход', unit: 'сомони', accent: C.greenBar },
-    { label: 'Рентабельность', unit: 'от выручки', accent: C.brand },
-    { label: 'Оплаченных заказов', unit: 'за период', accent: C.brand },
-  ];
   const gap = 10;
   const cw = (W - gap * 3) / 4;
   const ch = 82;
   l.ensure(ch + 10);
 
-  picks.forEach((p, i) => {
-    const m = HOME_METRICS.find((x) => x.label === p.label) as MetricDef;
+  KEY_CARDS.forEach((p, i) => {
+    const m = p.metric;
     const now = m.get(input.current);
     const x = M + i * (cw + gap);
     const y = l.y;
     doc.save().roundedRect(x, y, cw, ch, 8).fillAndStroke(C.white, C.line).restore();
-    doc.save().roundedRect(x, y, cw, 3.5, 1.75).fill(p.accent).restore();
+    doc
+      .save()
+      .roundedRect(x, y, cw, 3.5, 1.75)
+      .fill(p.accent === 'money' ? C.greenBar : C.brand)
+      .restore();
 
-    l.text(p.label.toUpperCase(), x + 11, y + 13, {
+    l.text(m.label.toUpperCase(), x + 11, y + 13, {
       size: 6.8,
       font: 'semibold',
       color: C.ink500,
@@ -429,17 +343,13 @@ function cards(l: Layout, input: ReportInput): void {
     });
     l.text(p.unit, x + 11, y + 50, { size: 7.5, color: C.ink500, width: cw - 22 });
 
-    if (input.previous) {
-      const d = deltaOf(m, now, m.get(input.previous));
-      l.text(d.tone === 'neutral' && d.short === 'без изменений' ? 'без изменений' : `${d.short} к прошлому`, x + 11, y + 64, {
-        size: 7.3,
-        font: 'semibold',
-        color: TONE_COLOR[d.tone],
-        width: cw - 22,
-      });
-    } else {
-      l.text('без сравнения', x + 11, y + 64, { size: 7.3, color: C.ink400, width: cw - 22 });
-    }
+    const d = cardDelta(m, input.current, input.previous);
+    l.text(d.text, x + 11, y + 64, {
+      size: 7.3,
+      font: input.previous ? 'semibold' : 'regular',
+      color: input.previous ? TONE_COLOR[d.tone] : C.ink400,
+      width: cw - 22,
+    });
   });
   l.y += ch + 20;
 }
@@ -495,7 +405,7 @@ function niceStep(raw: number): number {
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
 }
 
-function revenueChart(l: Layout, input: ReportInput): void {
+function revenueChart(l: Layout, input: PdfInput): void {
   const { rows, byDay } = dynamicsOf(input.facts);
   const series = chartSeries(input.facts, rows, byDay);
   const chartH = 150;
@@ -591,159 +501,9 @@ function revenueChart(l: Layout, input: ReportInput): void {
   l.y = top + chartH + labelsH + 8;
 }
 
-function checksSection(l: Layout, input: ReportInput): void {
-  const { findings } = input;
-  l.section(
-    'Что проверить',
-    'Это поводы посмотреть внимательнее, а не обвинения: у многих случаев есть обычная причина. Полный список с подробностями, телефонами и ссылками на заказы — в Excel-версии отчёта.',
-    60,
-  );
-  if (!findings.length) {
-    l.empty('✓ Проверять нечего: отметок за этот период нет', 'good');
-    return;
-  }
-
-  const { doc } = l;
-  const gap = 10;
-  const cw = (W - gap * 2) / 3;
-  const ch = 48;
-  l.ensure(ch + 12);
-  LEVELS.forEach((level, i) => {
-    const s = LEVEL_STYLE[level];
-    const x = M + i * (cw + gap);
-    doc.save().roundedRect(x, l.y, cw, ch, 8).fill(s.fill).restore();
-    doc.save().circle(x + 14, l.y + 16, 3).fill(s.dot).restore();
-    l.text(LEVEL_LABEL[level], x + 22, l.y + 11, { size: 8.5, font: 'semibold', color: s.text, width: cw - 30 });
-    const n = countLevel(findings, level);
-    l.text(String(n), x + 12, l.y + 24, { size: 16, font: 'bold', color: s.text, width: 60 });
-    l.text(cases(n), x + 14 + l.doc.font('bold').fontSize(16).widthOfString(String(n)), l.y + 31, {
-      size: 8,
-      color: s.text,
-      width: cw - 60,
-    });
-  });
-  l.y += ch + 16;
-
-  l.section('Где могут теряться деньги', undefined, 22 + 19 * 3);
-  l.table(
-    [
-      { title: 'Что проверить', width: 176 },
-      { title: 'Раздел', width: 76 },
-      { title: 'Случаев', width: 48, align: 'right' },
-      { title: 'Сумма для проверки', width: 106, align: 'right' },
-      { title: 'Срочность', width: W - 406 },
-    ],
-    findingGroups(findings).map((g) => [
-      { text: g.title, font: 'semibold' },
-      { text: g.topic, color: C.ink500 },
-      { text: money(g.count) },
-      { text: g.amount ? money(g.amount) : '—', color: g.amount ? undefined : C.ink400 },
-      { text: LEVEL_LABEL[g.level], level: g.level },
-    ]),
-  );
-  l.note(
-    'Не складывайте эти суммы: один заказ может попасть в несколько строк. Это не готовый убыток, а суммы для проверки.',
-  );
-  l.y += 8;
-
-  const people = findingPeople(findings);
-  if (!people.length) return;
-  l.section('С кем поговорить в первую очередь', undefined, 22 + 19 * 3);
-  l.table(
-    [
-      { title: 'Сотрудник', width: 165 },
-      ...LEVELS.map((lv) => ({ title: LEVEL_LABEL[lv], width: 98, align: 'right' as const })),
-      { title: 'Всего', width: W - 165 - 294, align: 'right' },
-    ],
-    people.map((p) => [
-      { text: p.who, font: 'semibold' as const },
-      ...p.levels.map((n, i) => ({
-        text: n ? String(n) : '—',
-        color: n ? LEVEL_STYLE[LEVELS[i]].text : C.ink300,
-        font: (n ? 'semibold' : 'regular') as Cell['font'],
-      })),
-      { text: String(p.total), font: 'bold' as const },
-    ]),
-  );
-  l.note('У того, кто ведёт больше заказов, и отметок обычно больше. Сначала посмотрите на сами случаи.');
-  l.y += 8;
-}
-
-/** «случай», «случая», «случаев» */
-function cases(n: number): string {
-  const d = n % 10;
-  const dd = n % 100;
-  if (d === 1 && dd !== 11) return 'случай';
-  if (d >= 2 && d <= 4 && (dd < 12 || dd > 14)) return 'случая';
-  return 'случаев';
-}
-
-/** Расходы по статьям — полосками с долей, как сравнение на глаз */
-function expensesChart(l: Layout, input: ReportInput): void {
-  const { categories, current, previous } = input;
-  const total = current.bookTotal;
-  const items = categories.filter((c) => c.amount > 0 || (previous && (c.previous ?? 0) > 0));
-  const rowH = previous ? 30 : 22;
-  // Короткий список не рвём между страницами: лучше перенести его целиком
-  const block = items.length * rowH;
-  l.section(
-    'Расходы по статьям',
-    items.length ? `Все расходы из книги доходов и расходов за период: ${money(total)} сомони.` : undefined,
-    items.length && block <= (BOTTOM - M) * 0.6 ? block : 40,
-  );
-  if (!items.length) {
-    l.empty('Расходов за период нет');
-    return;
-  }
-
-  const { doc } = l;
-  const labelW = 150;
-  const valueW = 128;
-  const barX = M + labelW + 8;
-  const barMax = W - labelW - valueW - 16;
-  const max = Math.max(...items.map((c) => Math.max(c.amount, previous ? (c.previous ?? 0) : 0)), 1);
-
-  for (const c of items) {
-    l.ensure(rowH);
-    const y = l.y;
-    l.text(c.label, M, y + 4, { size: 8.8, font: 'semibold', color: C.ink800, width: labelW });
-    doc.save().roundedRect(barX, y + 4, barMax, 10, 5).fill(C.zebra).restore();
-    const w = (c.amount / max) * barMax;
-    if (w > 0) doc.save().roundedRect(barX, y + 4, Math.max(w, 3), 10, 5).fill(C.brand).restore();
-
-    const share = total > 0 ? percent(c.amount / total) : '—';
-    l.text(`${money(c.amount)}`, M + W - valueW, y + 3, {
-      size: 9,
-      tnum: true,
-      font: 'bold',
-      color: C.ink900,
-      width: valueW - 50,
-      align: 'right',
-    });
-    l.text(share, M + W - 46, y + 4, { size: 8, color: C.ink500, width: 46, align: 'right' });
-
-    if (previous) {
-      const was = c.previous ?? 0;
-      const diff = c.amount - was;
-      const text =
-        diff === 0
-          ? `как в прошлом периоде: ${money(was)}`
-          : `в прошлом периоде ${was === 0 ? 'не было' : money(was)} · ${diff > 0 ? '▲ +' : `▼ ${MINUS}`}${money(Math.abs(diff))}`;
-      // рост расходов — красным, снижение — зелёным
-      l.text(text, barX, y + 17, {
-        size: 7,
-        color: diff === 0 ? C.ink400 : diff > 0 ? C.red : C.green,
-        width: W - labelW - 8,
-      });
-    }
-    l.y += rowH;
-  }
-  l.y += 6;
-}
-
 function footers(doc: Doc, input: ReportInput): void {
   const range = doc.bufferedPageRange();
-  const period = periodText(input.facts);
+  const period = periodText(input);
   for (let i = range.start; i < range.start + range.count; i++) {
     doc.switchToPage(i);
     // подвал стоит в нижнем поле: без этого pdfkit сочтёт его переполнением
@@ -761,24 +521,27 @@ function footers(doc: Doc, input: ReportInput): void {
         y,
         { width: W - 80, height: 10, lineBreak: false, ellipsis: true },
       );
-    doc
-      .font('semibold')
-      .fontSize(7)
-      .fillColor(C.ink500)
-      .text(`Стр. ${i - range.start + 1} из ${range.count}`, M + W - 80, y, {
-        width: 80,
-        height: 10,
-        align: 'right',
-        lineBreak: false,
-      });
+    // на одной странице номер «1 из 1» ничего не говорит
+    if (range.count > 1) {
+      doc
+        .font('semibold')
+        .fontSize(7)
+        .fillColor(C.ink500)
+        .text(`Стр. ${i - range.start + 1} из ${range.count}`, M + W - 80, y, {
+          width: 80,
+          height: 10,
+          align: 'right',
+          lineBreak: false,
+        });
+    }
     doc.page.margins.bottom = bottom;
   }
 }
 
-/** Готовый PDF «Главное» */
-export function buildPdf(input: ReportInput): Promise<Buffer> {
+/** Готовый PDF: итоги за период на одной странице */
+export function buildPdf(input: PdfInput): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const period = periodText(input.facts);
+    const period = periodText(input);
     const doc = new PDFDocument({
       size: 'A4',
       margins: { top: M, bottom: M, left: M, right: M },
@@ -788,7 +551,7 @@ export function buildPdf(input: ReportInput): Promise<Buffer> {
       info: {
         Title: `Отчёт основателя — Archidea Cleaning, ${period}`,
         Author: 'Archidea CRM',
-        Subject: 'Главное за период: итоги, что проверить, расходы',
+        Subject: 'Итоги за период: выручка, чистый доход, рентабельность, заказы',
         CreationDate: input.createdAt,
       },
     });
@@ -807,8 +570,6 @@ export function buildPdf(input: ReportInput): Promise<Buffer> {
       cards(l, input);
       totalsTable(l, input);
       revenueChart(l, input);
-      checksSection(l, input);
-      expensesChart(l, input);
       footers(doc, input);
       doc.end();
     } catch (e) {

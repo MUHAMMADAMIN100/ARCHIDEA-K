@@ -308,26 +308,6 @@ export interface Facts {
   deleted: DeletedFact[];
 }
 
-/** Насколько срочно проверить. Это повод посмотреть, а не обвинение. */
-export type Level = 'HIGH' | 'MEDIUM' | 'LOW';
-
-export interface Finding {
-  level: Level;
-  topic: string;
-  /** Короткое название: по нему случаи складываются в сводку */
-  title: string;
-  details: string;
-  /** Сумма, которую стоит проверить; null — в деньгах не измерить */
-  amount: number | null;
-  /** Кого спросить */
-  who: string | null;
-  day: string | null;
-  subject: string | null;
-  phone: string | null;
-  orderId: string | null;
-  howTo: string;
-}
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Сколько полных дней от a до b; отрицательное — b раньше */

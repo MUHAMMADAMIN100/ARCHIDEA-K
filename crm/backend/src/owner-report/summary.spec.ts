@@ -1,42 +1,47 @@
-import { Finding, Level } from './facts';
 import { PeriodTotals } from './sheets';
 import {
+  cardDelta,
   chartSeries,
   DayRow,
+  deltaOf,
   dynamicsOf,
-  findingGroups,
-  findingPeople,
   HOME_METRICS,
+  KEY_CARDS,
+  MINUS,
+  money,
+  NBSP,
   netOf,
+  percent,
   periodText,
 } from './summary';
 import { expense, facts, order } from './test-facts';
 
 const row = (key: string, revenue: number, over: Partial<DayRow> = {}): DayRow => ({
   key,
-  leads: 0,
-  paid: 1,
   revenue,
-  discounts: 0,
   cleaners: 0,
   book: 0,
   ...over,
 });
 
-const finding = (over: Partial<Finding> = {}): Finding => ({
-  level: 'MEDIUM' as Level,
-  topic: 'Деньги',
-  title: 'Оплата не сдана в кассу',
-  details: '',
-  amount: 100,
-  who: 'Муслим',
-  day: '2026-11-10',
-  subject: null,
-  phone: null,
-  orderId: null,
-  howTo: '',
+const totals = (over: Partial<PeriodTotals> = {}): PeriodTotals => ({
+  revenue: 1000,
+  cleaners: 300,
+  staffPay: 0,
+  expenses: 100,
+  ownerExpenses: 0,
+  net: 319,
+  paidOrders: 1,
+  average: 1000,
+  leads: 4,
+  conversion: 25,
+  rejected: 0,
+  discounts: 0,
+  extras: 0,
   ...over,
 });
+
+const metric = (label: string) => HOME_METRICS.find((m) => m.label === label)!;
 
 describe('график выручки и чистого дохода', () => {
   it('месяц — по дням, пустые дни есть и равны нулю', () => {
@@ -108,91 +113,113 @@ describe('график выручки и чистого дохода', () => {
   it('нет ни одной записи за всё время — пустой график, без ошибки', () => {
     const f = facts({ from: null, to: null });
     const s = chartSeries(f, [], false);
-    // текущий месяц всё равно есть — график покажет «нечего показать»
     expect(s.points.every((p) => p.revenue === 0 && p.net === 0)).toBe(true);
   });
 
-  it('чистый доход дня — как на экране: выручка минус клинеры минус книга', () => {
+  it('чистый доход — как на экране: выручка минус клинеры минус книга расходов', () => {
     const f = facts({
       orders: [order({ price: 2500, staffPay: 330, guestPay: 70 })],
       entries: [expense({ amount: 100 })],
     });
     const { rows } = dynamicsOf(f);
-    const total = rows.reduce((a, r) => a + netOf(r), 0);
-    expect(total).toBe(2500 - 330 - 70 - 100);
-  });
-});
-
-describe('сводки по проверкам', () => {
-  it('один вид — одной строкой; срочные выше, внутри — по сумме', () => {
-    const groups = findingGroups([
-      finding({ title: 'A', level: 'LOW', amount: 9000 }),
-      finding({ title: 'B', level: 'MEDIUM', amount: 100 }),
-      finding({ title: 'B', level: 'HIGH', amount: 50 }),
-      finding({ title: 'C', level: 'HIGH', amount: 500 }),
-      finding({ title: 'D', level: 'MEDIUM', amount: null }),
-    ]);
-    expect(groups.map((g) => [g.title, g.level, g.count, g.amount])).toEqual([
-      ['C', 'HIGH', 1, 500],
-      ['B', 'HIGH', 2, 150],
-      ['D', 'MEDIUM', 1, 0],
-      ['A', 'LOW', 1, 9000],
-    ]);
+    expect(rows.reduce((a, r) => a + netOf(r), 0)).toBe(2500 - 330 - 70 - 100);
   });
 
-  it('с кем поговорить: больше срочных — выше; без имени не считаем', () => {
-    const people = findingPeople([
-      finding({ who: 'Шукрона', level: 'MEDIUM' }),
-      finding({ who: 'Шукрона', level: 'LOW' }),
-      finding({ who: 'Шукрона', level: 'LOW' }),
-      finding({ who: 'Ибодат', level: 'HIGH' }),
-      finding({ who: null, level: 'HIGH' }),
-    ]);
-    expect(people).toEqual([
-      { who: 'Ибодат', levels: [1, 0, 0], total: 1 },
-      { who: 'Шукрона', levels: [0, 1, 2], total: 3 },
-    ]);
+  it('неоплаченный заказ в выручку графика не попадает', () => {
+    const f = facts({ orders: [order({ inRevenue: false, price: 9999 })] });
+    const { rows } = dynamicsOf(f);
+    expect(rows.reduce((a, r) => a + r.revenue, 0)).toBe(0);
   });
 });
 
 describe('итоги', () => {
-  const t = (over: Partial<PeriodTotals> = {}): PeriodTotals => ({
-    revenue: 1000,
-    cleaners: 300,
-    cleanersAccrued: 300,
-    staffPay: 0,
-    expenses: 100,
-    ownerExpenses: 0,
-    bookTotal: 100,
-    net: 319,
-    paidOrders: 1,
-    average: 1000,
-    leads: 4,
-    conversion: 25,
-    rejected: 0,
-    discounts: 0,
-    extras: 0,
-    ...over,
-  });
-  const get = (label: string, totals: PeriodTotals) =>
-    HOME_METRICS.find((m) => m.label === label)!.get(totals);
+  const get = (label: string, t: PeriodTotals) => metric(label).get(t);
 
   it('14 строк, как плитки на экране', () => {
-    expect(HOME_METRICS).toHaveLength(14);
+    expect(HOME_METRICS.map((m) => m.label)).toEqual([
+      'Выручка',
+      'ЗП клинеров',
+      'ЗП и премии сотрудников',
+      'Все расходы',
+      'Расходы Анисы',
+      'Чистый доход',
+      'Рентабельность',
+      'Оплаченных заказов',
+      'Средний чек',
+      'Всего обращений',
+      'Конверсия в оплату',
+      'Отказы',
+      'Скидки',
+      'Доп. услуги',
+    ]);
   });
 
   it('рентабельность — чистый доход к выручке; без выручки — ноль, а не деление на ноль', () => {
-    expect(get('Рентабельность', t())).toBeCloseTo(0.319);
-    expect(get('Рентабельность', t({ revenue: 0, net: -100 }))).toBe(0);
+    expect(get('Рентабельность', totals())).toBeCloseTo(0.319);
+    expect(get('Рентабельность', totals({ revenue: 0, net: -100 }))).toBe(0);
   });
 
   it('конверсия — долей единицы', () => {
-    expect(get('Конверсия в оплату', t())).toBe(0.25);
+    expect(get('Конверсия в оплату', totals())).toBe(0.25);
+  });
+
+  it('четыре карточки — выручка, чистый доход, рентабельность, оплаченные заказы', () => {
+    expect(KEY_CARDS.map((c) => [c.metric.label, c.unit])).toEqual([
+      ['Выручка', 'сомони'],
+      ['Чистый доход', 'сомони'],
+      ['Рентабельность', 'от выручки'],
+      ['Оплаченных заказов', 'за период'],
+    ]);
   });
 
   it('период в шапке', () => {
-    expect(periodText(facts({ from: null, to: null }))).toBe('всё время');
-    expect(periodText(facts({ from: '2026-11-01', to: '2026-11-30' }))).toBe('01.11.2026 — 30.11.2026');
-    expect(periodText(facts({ from: '2026-11-01', to: null }))).toBe('01.11.2026 — сегодня');
+    expect(periodText({ from: null, to: null })).toBe('всё время');
+    expect(periodText({ from: '2026-11-01', to: '2026-11-30' })).toBe('01.11.2026 — 30.11.2026');
+    expect(periodText({ from: '2026-11-01', to: null })).toBe('01.11.2026 — сегодня');
+    expect(periodText({ from: null, to: '2026-11-30' })).toBe('начало — 30.11.2026');
+  });
+});
+
+describe('числа — по-русски', () => {
+  it('деньги: пробел между разрядами, настоящий минус', () => {
+    expect(money(1234567)).toBe(`1${NBSP}234${NBSP}567`);
+    expect(money(-3200)).toBe(`${MINUS}3${NBSP}200`);
+    expect(money(0)).toBe('0');
+    expect(money(99.6)).toBe('100');
+  });
+
+  it('проценты — с запятой', () => {
+    expect(percent(0.319)).toBe(`31,9${NBSP}%`);
+    expect(percent(-0.033)).toBe(`${MINUS}3,3${NBSP}%`);
+  });
+});
+
+describe('изменение к прошлому периоду', () => {
+  it('цвет по смыслу: рост выручки хорошо, рост расходов плохо, зарплата без оценки', () => {
+    expect(deltaOf(metric('Выручка'), 98450, 87300)).toEqual({
+      text: `▲ +11${NBSP}150 (+12,8${NBSP}%)`,
+      short: `▲ +12,8${NBSP}%`,
+      tone: 'good',
+    });
+    expect(deltaOf(metric('Все расходы'), 200, 100).tone).toBe('bad');
+    expect(deltaOf(metric('Все расходы'), 100, 200).tone).toBe('good');
+    expect(deltaOf(metric('ЗП клинеров'), 200, 100).tone).toBe('neutral');
+    expect(deltaOf(metric('Выручка'), 5, 5).text).toBe('без изменений');
+  });
+
+  it('проценты меняются в пунктах, а с нуля — без «бесконечных» процентов', () => {
+    expect(deltaOf(metric('Рентабельность'), 0.319, 0.2).text).toBe(`▲ +11,9${NBSP}п.п.`);
+    expect(deltaOf(metric('Выручка'), 500, 0).text).toBe('▲ +500');
+  });
+
+  it('подпись в карточке', () => {
+    const revenue = metric('Выручка');
+    expect(cardDelta(revenue, totals(), null)).toEqual({ text: 'без сравнения', tone: 'neutral' });
+    expect(cardDelta(revenue, totals(), totals())).toEqual({ text: 'без изменений', tone: 'neutral' });
+    expect(cardDelta(revenue, totals({ revenue: 1500 }), totals())).toEqual({
+      text: `▲ +50,0${NBSP}% к прошлому`,
+      tone: 'good',
+    });
+    expect(cardDelta(metric('Чистый доход'), totals({ net: -100 }), totals()).tone).toBe('bad');
   });
 });
