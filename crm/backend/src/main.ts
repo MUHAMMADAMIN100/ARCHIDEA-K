@@ -72,6 +72,9 @@ async function bootstrap() {
   app.enableCors({
     origin: origins,
     credentials: true,
+    // имя скачиваемого отчёта: без этого браузер прячет заголовок от сайта
+    // с другого адреса, и файл сохраняется под запасным именем
+    exposedHeaders: ['Content-Disposition'],
   });
 
   const port = process.env.PORT || 4000;

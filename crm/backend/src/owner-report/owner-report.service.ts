@@ -10,10 +10,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { runChecks } from './checks';
 import { loadFacts } from './facts.loader';
 import { previousPeriod } from './period';
-import { buildReport, PeriodTotals, reportFileName } from './sheets';
+import { buildPdf } from './pdf';
+import { buildReport, PeriodTotals, ReportInput, reportFileName } from './sheets';
+
+/** xlsx — все данные по листам; pdf — «Главное», оформленное для чтения */
+export type ReportFormat = 'xlsx' | 'pdf';
 
 /**
- * Отчёт основателя: данные всей компании за период одним файлом Excel.
+ * Отчёт основателя: данные всей компании за период — файлом Excel или PDF.
  *
  * Итоги берутся у AnalyticsService — того же, что рисует экран. Повторять
  * формулы здесь нельзя: стоит одной измениться, и файл разойдётся с экраном.
@@ -33,23 +37,28 @@ export class OwnerReportService {
     user: AuthUser,
     from: string | undefined,
     to: string | undefined,
+    format: ReportFormat = 'xlsx',
   ): Promise<{ file: Buffer; name: string }> {
     if (this.busy) {
       throw new ConflictException('Отчёт уже готовится. Подождите минуту и попробуйте снова');
     }
     this.busy = true;
     try {
-      return await this.create(user, from, to);
+      const input = await this.gather(user, from, to);
+      // PDF и Excel собираются из одних и тех же данных — цифры в них совпадают
+      const file = format === 'pdf' ? await buildPdf(input) : await buildReport(input);
+      return { file, name: reportFileName(from, to, input.createdAt, format) };
     } finally {
       this.busy = false;
     }
   }
 
-  private async create(
+  /** Всё, из чего строится отчёт: итоги экрана, факты, проверки, расходы */
+  private async gather(
     user: AuthUser,
     from: string | undefined,
     to: string | undefined,
-  ): Promise<{ file: Buffer; name: string }> {
+  ): Promise<ReportInput> {
     const now = new Date();
     const compared = previousPeriod(from, to, dayKey(now));
 
@@ -74,7 +83,7 @@ export class OwnerReportService {
 
     const historyStart = new Date(now.getTime() - auditRetentionDays() * 24 * 60 * 60 * 1000);
 
-    const file = await buildReport({
+    return {
       facts,
       findings: runChecks(facts),
       current: this.totals(screen),
@@ -85,9 +94,7 @@ export class OwnerReportService {
       crmUrl: process.env.FRONTEND_URL?.replace(/\/+$/, '') || null,
       historyFrom: dayKey(historyStart),
       createdAt: now,
-    });
-
-    return { file, name: reportFileName(from, to, now) };
+    };
   }
 
   /** Те же поля, из которых экран рисует плитки (см. Analytics.tsx) */

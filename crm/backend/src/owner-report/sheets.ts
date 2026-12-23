@@ -24,6 +24,20 @@ import {
 } from './labels';
 import { ComparedPeriod } from './period';
 import {
+  comparisonText,
+  countLevel,
+  DayRow,
+  dynamicsOf,
+  findingGroups,
+  findingPeople,
+  HOME_METRICS,
+  KEY_METRICS,
+  LEVELS,
+  MetricKind,
+  netOf,
+  periodText,
+} from './summary';
+import {
   addHeading,
   addTable,
   Book,
@@ -141,50 +155,13 @@ async function findingsSheet(wb: Book, input: ReportInput, link: Link): Promise<
   });
 }
 
-interface DayRow {
-  key: string;
-  leads: number;
-  paid: number;
-  revenue: number;
-  discounts: number;
-  cleaners: number;
-  book: number;
-}
-
-/** По дням до двух месяцев, дальше — по месяцам */
-function dynamicsOf(facts: Facts): { rows: DayRow[]; byDay: boolean } {
-  const byDay = !!facts.from && daysBetween(facts.from, facts.to ?? facts.today) < 62;
-  const rows = new Map<string, DayRow>();
-  const at = (day: string | null): DayRow => {
-    const key = day ? (byDay ? day : day.slice(0, 7)) : '';
-    let row = rows.get(key);
-    if (!row) {
-      row = { key, leads: 0, paid: 0, revenue: 0, discounts: 0, cleaners: 0, book: 0 };
-      rows.set(key, row);
-    }
-    return row;
-  };
-  for (const o of facts.orders) {
-    if (o.inFunnel) at(o.day).leads += 1;
-    if (!o.inRevenue) continue;
-    const row = at(o.closedDay);
-    row.paid += 1;
-    row.revenue += o.price;
-    row.discounts += o.discount;
-    row.cleaners += o.staffPay + o.guestPay;
-  }
-  for (const e of facts.entries) if (e.kind === 'EXPENSE') at(e.day).book += e.amount;
-
-  return { rows: [...rows.values()].sort((a, b) => a.key.localeCompare(b.key)), byDay };
-}
-
 async function dynamicsSheet(
   wb: Book,
   { rows, byDay }: ReturnType<typeof dynamicsOf>,
 ): Promise<void> {
   const label = (key: string) =>
     !key ? 'Без даты' : byDay ? ru(key) : `${key.slice(5, 7)}.${key.slice(0, 4)}`;
-  const net = (r: DayRow) => r.revenue - r.cleaners - r.book;
+  const net = netOf;
 
   await addTable(wb, {
     name: 'Динамика',
@@ -1192,16 +1169,8 @@ async function homeSheet(wb: Book, input: ReportInput, days: DayRow[]): Promise<
   });
   [46, 17, 18, 20, 22].forEach((w, i) => (ws.getColumn(i + 1).width = w));
 
-  const period =
-    facts.from || facts.to
-      ? `${facts.from ? ru(facts.from) : 'начало'} — ${facts.to ? ru(facts.to) : 'сегодня'}`
-      : 'всё время';
-  const comparison = !compared
-    ? 'Сравнения нет: для этого периода нет предыдущего такого же.'
-    : `Сравнение с периодом ${ru(compared.from)} — ${ru(compared.to)}` +
-      (compared.partial
-        ? ': выбранный период ещё не закончился, поэтому взято столько же дней.'
-        : '.');
+  const period = periodText(facts);
+  const comparison = comparisonText(compared);
   let row =
     addHeading(ws, 'Отчёт основателя — Archidea Cleaning', [
       `Период: ${period}. Все суммы в сомони.`,
@@ -1210,24 +1179,10 @@ async function homeSheet(wb: Book, input: ReportInput, days: DayRow[]): Promise<
     ]) + 1;
 
   // ── Итоги ──
-  type Metric = [string, (t: PeriodTotals) => number, string, 1 | -1 | 0];
-  const margin = (t: PeriodTotals) => (t.revenue > 0 ? t.net / t.revenue : 0);
-  const metrics: Metric[] = [
-    ['Выручка', (t) => t.revenue, MONEY, 1],
-    ['ЗП клинеров', (t) => t.cleaners, MONEY, 0],
-    ['ЗП и премии сотрудников', (t) => t.staffPay, MONEY, 0],
-    ['Все расходы', (t) => t.expenses, MONEY, -1],
-    ['Расходы Анисы', (t) => t.ownerExpenses, MONEY, 0],
-    ['Чистый доход', (t) => t.net, MONEY, 1],
-    ['Рентабельность', margin, PCT, 1],
-    ['Оплаченных заказов', (t) => t.paidOrders, INT, 1],
-    ['Средний чек', (t) => t.average, MONEY, 1],
-    ['Всего обращений', (t) => t.leads, INT, 1],
-    ['Конверсия в оплату', (t) => t.conversion / 100, PCT, 1],
-    ['Отказы', (t) => t.rejected, INT, -1],
-    ['Скидки', (t) => t.discounts, MONEY, -1],
-    ['Доп. услуги', (t) => t.extras, MONEY, 1],
-  ];
+  const FORMAT_OF: Record<MetricKind, string> = { money: MONEY, percent: PCT, count: INT };
+  const metrics = HOME_METRICS.map(
+    (m) => [m.label, m.get, FORMAT_OF[m.kind], m.good] as const,
+  );
   const first = row + 2;
   row = block(
     ws,
@@ -1250,7 +1205,7 @@ async function homeSheet(wb: Book, input: ReportInput, days: DayRow[]): Promise<
     for (const c of [2, 3, 4]) ws.getCell(first + n, c).numFmt = format;
     if (format === PCT) ws.getCell(first + n, 4).numFmt = POINTS;
     ws.getCell(first + n, 5).numFmt = PCT;
-    if (label === 'Чистый доход' || label === 'Выручка') {
+    if (KEY_METRICS.has(label)) {
       for (const c of [1, 2]) ws.getCell(first + n, c).font = { bold: true };
     }
     if (!previous || !good) return;
@@ -1262,8 +1217,8 @@ async function homeSheet(wb: Book, input: ReportInput, days: DayRow[]): Promise<
   });
 
   // ── Что проверить ──
-  const levels: Level[] = ['HIGH', 'MEDIUM', 'LOW'];
-  const count = (list: Finding[], level: Level) => list.filter((f) => f.level === level).length;
+  const levels = LEVELS;
+  const count = countLevel;
   const levelsAt = row + 2;
   row = block(
     ws,
@@ -1278,15 +1233,7 @@ async function homeSheet(wb: Book, input: ReportInput, days: DayRow[]): Promise<
   linkFont(ws.getCell(row - 1, 1));
   row += 1;
 
-  const groups = groupBy(findings, (f) => f.title)
-    .map((list) => ({
-      title: list[0].title,
-      count: list.length,
-      amount: sum(list.map((f) => f.amount ?? 0)),
-      level: [...list].sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level])[0].level,
-      topic: list[0].topic,
-    }))
-    .sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || b.amount - a.amount);
+  const groups = findingGroups(findings);
   const groupsAt = row + 2;
   row = block(
     ws,
@@ -1303,16 +1250,7 @@ async function homeSheet(wb: Book, input: ReportInput, days: DayRow[]): Promise<
   warning.font = { italic: true, color: { argb: COLOR.muted } };
   row += 1;
 
-  const people = groupBy(
-    findings.filter((f) => f.who),
-    (f) => f.who as string,
-  )
-    .map((list) => [
-      list[0].who as string,
-      ...levels.map((l) => count(list, l)),
-      list.length,
-    ])
-    .sort((a, b) => Number(b[1]) - Number(a[1]) || Number(b[4]) - Number(a[4]));
+  const people = findingPeople(findings).map((p) => [p.who, ...p.levels, p.total]);
   row = block(
     ws,
     row,
@@ -1412,12 +1350,13 @@ async function homeSheet(wb: Book, input: ReportInput, days: DayRow[]): Promise<
   await pause();
 }
 
-/** «Отчёт Archidea 01.11.2026-30.11.2026.xlsx» */
+/** «Отчёт Archidea 01.11.2026-30.11.2026.xlsx» (или .pdf) */
 export function reportFileName(
   from: string | null | undefined,
   to: string | null | undefined,
   createdAt: Date,
+  ext: 'xlsx' | 'pdf' = 'xlsx',
 ): string {
-  if (!from && !to) return `Отчёт Archidea за всё время (${formatDate(createdAt)}).xlsx`;
-  return `Отчёт Archidea ${from ? ru(from) : 'начало'}-${to ? ru(to) : formatDate(createdAt)}.xlsx`;
+  if (!from && !to) return `Отчёт Archidea за всё время (${formatDate(createdAt)}).${ext}`;
+  return `Отчёт Archidea ${from ? ru(from) : 'начало'}-${to ? ru(to) : formatDate(createdAt)}.${ext}`;
 }

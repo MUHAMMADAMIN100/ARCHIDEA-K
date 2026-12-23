@@ -14,7 +14,7 @@ import type { Response } from 'express';
 import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { canExportCompany } from '../common/permissions';
-import { OwnerReportService } from './owner-report.service';
+import { OwnerReportService, ReportFormat } from './owner-report.service';
 import { parseDay } from './period';
 
 /**
@@ -35,18 +35,44 @@ export class OwnerGuard implements CanActivate {
   }
 }
 
+const CONTENT_TYPE: Record<ReportFormat, string> = {
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pdf: 'application/pdf',
+};
+
 @UseGuards(JwtAuthGuard, OwnerGuard)
 @Controller('owner-report')
 export class OwnerReportController {
   constructor(private service: OwnerReportService) {}
 
-  /** Отчёт за период; без дат — за всё время */
+  /** Отчёт за период в Excel; без дат — за всё время */
   @Get('excel')
-  async excel(
+  excel(
     @CurrentUser() user: AuthUser,
     @Res() res: Response,
     @Query('from') from?: string,
     @Query('to') to?: string,
+  ): Promise<void> {
+    return this.send(user, res, 'xlsx', from, to);
+  }
+
+  /** «Главное» за период в PDF — для чтения и печати */
+  @Get('pdf')
+  pdf(
+    @CurrentUser() user: AuthUser,
+    @Res() res: Response,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ): Promise<void> {
+    return this.send(user, res, 'pdf', from, to);
+  }
+
+  private async send(
+    user: AuthUser,
+    res: Response,
+    format: ReportFormat,
+    from?: string,
+    to?: string,
   ): Promise<void> {
     const start = parseDay(from);
     const end = parseDay(to);
@@ -57,12 +83,13 @@ export class OwnerReportController {
       throw new BadRequestException('Начало периода позже его конца');
     }
 
-    const { file, name } = await this.service.build(user, start, end);
+    const { file, name } = await this.service.build(user, start, end, format);
+    const ascii = format === 'pdf' ? 'archidea-report.pdf' : 'archidea-report.xlsx';
     res.set({
-      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition': `attachment; filename="archidea-report.xlsx"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      'Content-Type': CONTENT_TYPE[format],
+      'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
       'Content-Length': String(file.length),
-      // в файле деньги и телефоны клиентов: ни браузер, ни прокси его не хранят
+      // в файле деньги компании: ни браузер, ни прокси его не хранят
       'Cache-Control': 'private, no-store',
     });
     res.end(file);
