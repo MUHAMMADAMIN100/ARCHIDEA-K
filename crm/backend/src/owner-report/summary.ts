@@ -26,7 +26,7 @@ export interface DayRow {
 /**
  * Чистый доход дня — по тому же правилу, что карточка «Чистый доход»
  * (AnalyticsService.full): выручка минус начисления клинерам минус вся книга
- * расходов. Поэтому числа под столбиками в сумме дают число в карточке.
+ * расходов. Поэтому числа графика в сумме дают число в карточке.
  */
 export const netOf = (r: DayRow): number => r.revenue - r.cleaners - r.book;
 
@@ -205,21 +205,27 @@ export function cardDelta(
   return { text: d.short === 'без изменений' ? d.short : `${d.short} к прошлому`, tone: d.tone };
 }
 
-// ── График выручки ──
+// ── График: выручка, расходы, чистый доход ──
 
 export type ChartUnit = 'day' | 'week' | 'month' | 'quarter' | 'year';
 
 export interface ChartPoint {
-  /** Дни, которые вошли в столбик, — оба включительно */
+  /** Дни, которые вошли в точку, — оба включительно */
   from: string;
   to: string;
-  /** Подпись под столбиком, по строкам: «ноябрь», «2025» */
+  /** Подпись под точкой, по строкам: «ноябрь», «2025» */
   label: string[];
-  /** Она же короче — когда столбиков много и полная не помещается: «ноя» */
+  /** Она же короче — когда точек много и полная не помещается: «ноя» */
   short: string[];
   revenue: number;
+  /**
+   * Все траты: начисления клинерам и вся книга расходов вместе с зарплатами.
+   * Это больше строки «Все расходы» в таблице — там зарплаты и расходы Анисы отдельно.
+   */
+  spent: number;
+  /** revenue − spent */
   net: number;
-  /** Отрезок ещё не закончился: столбик вырастет */
+  /** Отрезок ещё не закончился: числа изменятся */
   running: boolean;
 }
 
@@ -232,7 +238,7 @@ export interface ChartSeries {
   emptyBefore: string | null;
 }
 
-/** Больше столбиков с числами на странице A4 не прочитать — дальше крупнее шаг */
+/** Больше точек с числами на странице A4 не прочитать — дальше крупнее шаг */
 export const MAX_POINTS = 14;
 /** До двух месяцев — по неделям, дальше — по месяцам */
 const WEEKS_UP_TO_DAYS = 62;
@@ -286,7 +292,7 @@ export function monthYearOf(day: string): string {
 }
 
 /**
- * Ряд для графика: немного крупных столбиков, чтобы его понял любой человек
+ * Точки графика: их немного, чтобы его понял любой человек
  * (решение владельца, 23.12.2026).
  *
  * Шаг выбирается по длине периода: до двух недель — по дням, до двух месяцев —
@@ -356,6 +362,7 @@ export function chartSeries(facts: Facts): ChartSeries {
     const end = minDay(natural, periodEnd);
     const to = minDay(end, last);
     const inside = dated.filter((r) => r.day >= from && r.day <= to);
+    const cash = total(inside);
     // идущий месяц подписан целиком («декабрь»), а идущая неделя — прошедшими днями («22–23 декабря»)
     const shown = unit === 'week' ? to : facts.to ? end : natural;
     points.push({
@@ -363,7 +370,8 @@ export function chartSeries(facts: Facts): ChartSeries {
       to,
       label: label(from, shown, FULL),
       short: label(from, shown, SHORT),
-      ...total(inside),
+      ...cash,
+      spent: cash.revenue - cash.net,
       running:
         from <= facts.today &&
         (unit === 'day'

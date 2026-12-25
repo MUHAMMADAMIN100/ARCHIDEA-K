@@ -1,12 +1,12 @@
 import { join } from 'path';
 import PDFDocument from 'pdfkit';
 import { formatDateTime } from '../common/time/dushanbe';
+import { placeLabels, spread, ticksOf } from './chart-layout';
 import { Facts } from './facts';
 import { ReportInput } from './sheets';
 import {
   cardDelta,
   chartSeries,
-  ChartPoint,
   ChartSeries,
   comparisonText,
   deltaOf,
@@ -26,11 +26,11 @@ import {
  * Отчёт основателя в PDF — одна страница итогов, оформленная для чтения и печати.
  *
  * Решения владельца (23.12.2026): шапка с логотипом и периодом, четыре
- * крупные карточки, таблица всех итогов и график выручки — и больше ничего.
- * График обязан быть понятен любому человеку: мало крупных столбиков, сумма
- * написана над каждым, шкалы и столбиков вниз нет. Цифры — из тех же расчётов,
- * что Excel (summary.ts), поэтому файлы между собой и с экраном «Аналитика»
- * не расходятся.
+ * крупные карточки, таблица всех итогов и один график — и больше ничего.
+ * График (25.12.2026, по его образцу): три линии с точками на белом фоне —
+ * выручка, все расходы и зарплаты, чистый доход; у каждой точки точное число
+ * цветом линии, слева небольшая шкала. Цифры — из тех же расчётов, что Excel
+ * (summary.ts), поэтому файлы между собой и с экраном «Аналитика» не расходятся.
  */
 
 /** Для PDF нужны ещё заказы и расходы по дням — из них строится график */
@@ -72,6 +72,35 @@ const C = {
   greenBar: '#10b981',
   red: '#c62828',
 };
+
+/**
+ * Три линии графика. Цвета линий проверены на различимость, в том числе при
+ * нарушениях цветового зрения; числа — на тон темнее, чтобы читались на печати.
+ */
+const LINES = [
+  {
+    key: 'revenue',
+    name: 'Выручка',
+    hint: 'пришло',
+    color: '#0078c9',
+    ink: '#0069b0',
+  },
+  {
+    // не «Расходы»: в таблице есть строка «Все расходы», и она без зарплат
+    key: 'spent',
+    name: 'Все расходы и зарплаты',
+    hint: 'ушло',
+    color: '#e8720c',
+    ink: '#b45309',
+  },
+  {
+    key: 'net',
+    name: 'Чистый доход',
+    hint: 'осталось',
+    color: '#0e9f6e',
+    ink: '#0a7d52',
+  },
+] as const;
 
 // ── Числа по-русски ──
 
@@ -437,68 +466,79 @@ const RUNNING: Record<ChartSeries['unit'], string> = {
 };
 
 /**
- * График выручки: столбик, над ним — сколько пришло и сколько осталось.
+ * Линейный график: выручка, все расходы и зарплаты, чистый доход.
  *
- * Шкалы нет — суммы написаны целиком. Минус показан красным числом, а не
- * столбиком вниз: он означает лишь, что в эти дни оплатили большой расход.
+ * У каждой точки — точное число: выручка − расходы = чистый доход. Отрезок к
+ * месяцу или неделе, которые ещё не закончились, — пунктиром. Минус уходит ниже
+ * нуля, его число красное.
  */
-function revenueChart(l: Layout, input: PdfInput): void {
+function moneyChart(l: Layout, input: PdfInput): void {
   const { doc } = l;
   const { unit, points, undated, emptyBefore } = chartSeries(input.facts);
-  const title = `Выручка ${UNIT_TITLE[unit]}`;
-  if (!points.some((p) => p.revenue !== 0 || p.net !== 0)) {
+  const title = `Выручка, расходы и чистый доход ${UNIT_TITLE[unit]}`;
+  if (!points.some((p) => p.revenue || p.spent)) {
     l.section(title, undefined, 40);
     l.empty('За период не было оплат и расходов — графику нечего показать');
     return;
   }
+  l.section(title, undefined, 150);
 
-  const minus = points.some((p) => p.net < 0);
-  l.section(
-    title,
-    'Чёрное число — пришло денег (выручка). Зелёное — осталось после всех расходов (чистый доход).' +
-      (minus ? ' Красное — расходов было больше, чем пришло.' : ''),
-    120,
-  );
+  type Font = 'regular' | 'semibold' | 'bold';
+  const widthOf = (text: string, font: Font, size: number) =>
+    doc.font(font).fontSize(size).widthOfString(text);
+  /** Надпись по центру x; ширину не задаём — она уже измерена, обрезать нельзя */
+  const centered = (text: string, x: number, y: number, size: number, font: Font, color: string) =>
+    l.text(text, x - widthOf(text, font, size) / 2, y, { size, font, color });
+  const lineH = (size: number) => size * 1.3;
 
-  const slot = W / points.length;
-  const room = slot - 5;
-  const widest = (texts: string[], font: 'regular' | 'semibold' | 'bold', size: number) => {
-    doc.font(font).fontSize(size);
-    return Math.max(0, ...texts.map((t) => doc.widthOfString(t)));
-  };
-  /** Самый крупный размер, при котором все подписи ряда входят; null — не входят и мелкими */
-  const fit = (
-    texts: string[],
-    font: 'regular' | 'semibold' | 'bold',
-    from: number,
-    to: number,
-  ) => {
+  // подписи цветов
+  let lx = M;
+  for (const { name, hint, color } of LINES) {
+    const y = l.y + 5.5;
+    doc
+      .save()
+      .moveTo(lx, y)
+      .lineTo(lx + 18, y)
+      .lineWidth(2)
+      .stroke(color)
+      .circle(lx + 9, y, 3)
+      .fill(color)
+      .restore();
+    lx += 23;
+    l.text(name, lx, l.y, { size: 8.5, font: 'semibold', color: C.ink800 });
+    lx += widthOf(name, 'semibold', 8.5);
+    const tail = ` — ${hint}`;
+    l.text(tail, lx, l.y, { size: 8.5, color: C.ink500 });
+    lx += widthOf(tail, 'regular', 8.5) + 20;
+  }
+  l.y += 19;
+
+  // шкала
+  const values = points.flatMap((p) => LINES.map((s) => p[s.key]));
+  const max = Math.max(...values, 0);
+  const min = Math.min(...values, 0);
+  const ticks = ticksOf(min, max, 5);
+  const big = Math.max(max, -min) >= 1_000_000;
+  const tickText = (t: number) => (big && t ? compact(t) : money(t));
+  const gutter = Math.max(...ticks.map((t) => widthOf(tickText(t), 'regular', 7))) + 8;
+
+  const x0 = M + gutter;
+  const slot = (M + W - x0) / points.length;
+  const xOf = (i: number) => x0 + slot * (i + 0.5);
+  /** Самый крупный размер, при котором каждая надпись входит в свой столбец */
+  const fit = (texts: string[], font: Font, from: number, to: number) => {
     for (let size = from; size >= to; size -= 0.25)
-      if (widest(texts, font, size) <= room) return size;
+      if (texts.every((t) => widthOf(t, font, size) <= slot - 5)) return size;
     return null;
   };
 
-  // суммы: целиком, а если такие длинные, что не входят и мелко, — «1,2 млн»
-  let revenue = points.map((p) => money(p.revenue));
-  let revenueSize = fit(revenue, 'bold', 11, 6.5);
-  if (!revenueSize) {
-    revenue = points.map((p) => compact(p.revenue));
-    revenueSize = fit(revenue, 'bold', 11, 5) ?? 5;
-  }
-
-  // «осталось 41 200»; когда столбиков много — просто цветное число
-  const quiet = (p: ChartPoint) => p.revenue === 0 && p.net === 0;
-  let net = points.map((p) =>
-    quiet(p) ? '' : p.net < 0 ? `в минусе ${money(-p.net)}` : `осталось ${money(p.net)}`,
-  );
-  let netSize = fit(net, 'semibold', 8.5, 6.5);
-  if (!netSize) {
-    net = points.map((p) => (quiet(p) ? '' : money(p.net)));
-    netSize = fit(net, 'semibold', 8.5, 6);
-  }
-  if (!netSize) {
-    net = points.map((p) => (quiet(p) ? '' : compact(p.net)));
-    netSize = fit(net, 'semibold', 8.5, 5) ?? 5;
+  // суммы — целиком; миллионы сокращаем, только если целиком не входят и мелко
+  let sums = points.map((p) => LINES.map((s) => money(p[s.key])));
+  let sumSize = fit(sums.flat(), 'bold', 9, 6.25);
+  if (!sumSize) {
+    const brief = (n: number) => (Math.abs(n) >= 1_000_000 ? compact(n) : money(n));
+    sums = points.map((p) => LINES.map((s) => brief(p[s.key])));
+    sumSize = fit(sums.flat(), 'bold', 9, 5) ?? 5;
   }
 
   // «сентябрь», а когда тесно — «сен»
@@ -509,8 +549,8 @@ function revenueChart(l: Layout, input: PdfInput): void {
     labelSize = fit(labels.flat(), 'semibold', 8.5, 5.5) ?? 5.5;
   }
   const labelLines = Math.max(...labels.map((lines) => lines.length));
-  const running = points.find((p) => p.running);
-  let runningText = running ? RUNNING[unit] : '';
+  const running = points.findIndex((p) => p.running);
+  let runningText = running < 0 ? '' : RUNNING[unit];
   let runningSize = fit([runningText], 'regular', 7, 6);
   if (!runningSize) {
     runningText = 'ещё идёт';
@@ -525,68 +565,106 @@ function revenueChart(l: Layout, input: PdfInput): void {
         ? `До ${monthYearOf(emptyBefore)} оплат и расходов не было.`
         : '';
 
-  const lineH = (size: number) => size * 1.3;
-  const above = lineH(revenueSize) + lineH(netSize) + 3;
+  // график занимает всё место, что осталось на странице
   const below =
-    5 + labelLines * lineH(labelSize) + (running ? lineH(runningSize) : 0) + (note ? 14 : 0);
-  // столбики занимают всё место, что осталось на странице
-  const barsH = Math.min(130, Math.max(50, BOTTOM - l.y - above - below - 2));
-  const zero = l.y + above + barsH;
-  const max = Math.max(1, ...points.map((p) => p.revenue));
-  const barW = Math.min(64, slot * 0.62);
+    4 + labelLines * lineH(labelSize) + (running < 0 ? 0 : lineH(runningSize)) + (note ? 14 : 0);
+  const top = l.y;
+  const bottom = top + Math.min(230, Math.max(100, BOTTOM - top - below - 2));
+  const sumH = sumSize;
+  const dot = points.length > 9 ? 2.6 : 3.1;
+  // над верхней и под нижней точкой — место для числа
+  const pad = dot + sumH + 3;
+  const yOf = (v: number) => top + pad + ((max - v) / (max - min)) * (bottom - top - pad * 2);
 
-  points.forEach((p, i) => {
-    const x = M + slot * i;
-    const h = p.revenue > 0 ? Math.max((p.revenue / max) * barsH, 2) : 0;
-    const line = (
-      text: string,
-      y: number,
-      size: number,
-      font: 'regular' | 'semibold' | 'bold',
-      color: string,
-    ) => {
-      if (!text) return;
-      // ширину не задаём: подпись уже измерена, обрезать её нельзя
-      doc.font(font).fontSize(size);
-      l.text(text, x + (slot - doc.widthOfString(text)) / 2, y, { size, font, color });
-    };
-    if (h) {
-      const r = Math.min(3, h / 2);
-      const bx = x + (slot - barW) / 2;
+  for (const t of ticks) {
+    const y = yOf(t);
+    doc
+      .save()
+      .moveTo(x0, y)
+      .lineTo(M + W, y)
+      .lineWidth(t ? 0.6 : 1)
+      .stroke(t ? C.line : C.ink300)
+      .restore();
+    const text = tickText(t);
+    l.text(text, x0 - 8 - widthOf(text, 'regular', 7), y - 4.3, { size: 7, color: C.ink500 });
+  }
+
+  /** Просвет между точками, которые легли в одно место */
+  const apart = 2.2;
+  /** [столбец][линия] — где стоит точка */
+  const ys = points.map((p) =>
+    spread(
+      LINES.map((s) => yOf(p[s.key])),
+      apart,
+    ),
+  );
+  LINES.forEach((s, n) => {
+    points.forEach((_, i) => {
+      if (!i) return;
       doc
         .save()
-        .moveTo(bx, zero)
-        .lineTo(bx, zero - h + r)
-        .quadraticCurveTo(bx, zero - h, bx + r, zero - h)
-        .lineTo(bx + barW - r, zero - h)
-        .quadraticCurveTo(bx + barW, zero - h, bx + barW, zero - h + r)
-        .lineTo(bx + barW, zero)
-        .fill(C.brand)
-        .restore();
-    }
-    // у пустого отрезка второй строки нет — ноль стоит прямо на линии
-    const top = zero - h - above + (net[i] ? 0 : lineH(netSize));
-    line(revenue[i], top, revenueSize, 'bold', p.revenue ? C.ink900 : C.ink400);
-    line(net[i], top + lineH(revenueSize), netSize, 'semibold', p.net < 0 ? C.red : C.green);
-
-    let y = zero + 5;
-    for (const text of labels[i]) {
-      line(text, y, labelSize, 'semibold', C.ink700);
-      y += lineH(labelSize);
-    }
-    if (p === running) line(runningText, y, runningSize, 'regular', C.ink500);
+        .moveTo(xOf(i - 1), ys[i - 1][n])
+        .lineTo(xOf(i), ys[i][n])
+        .lineWidth(2)
+        .lineCap('round');
+      if (running >= 0 && i >= running) doc.lineCap('butt').dash(4, { space: 3 });
+      doc.stroke(s.color).restore();
+    });
   });
 
-  doc
-    .save()
-    .moveTo(M, zero)
-    .lineTo(M + W, zero)
-    .lineWidth(1)
-    .strokeColor(C.ink300)
-    .stroke()
-    .restore();
-  if (note) l.text(note, M, zero + below - 11, { size: 7.5, color: C.ink500 });
-  l.y = zero + below;
+  points.forEach((p, i) => {
+    const x = xOf(i);
+    // пустой отрезок: вместо трёх нулей — один
+    const quiet = !p.revenue && !p.spent;
+    const items = quiet
+      ? [{ text: '0', y: yOf(0), color: C.ink500 }]
+      : LINES.map((s, n) => ({
+          text: sums[i][n],
+          y: ys[i][n],
+          color: p[s.key] < 0 ? C.red : s.ink,
+        }));
+    const widths = items.map((o) => widthOf(o.text, 'bold', sumSize));
+    const middles = placeLabels(
+      items.map((o, n) => ({ y: o.y, width: widths[n] })),
+      {
+        height: sumH,
+        // у пустого отрезка число одно на три точки, стоящие стопкой
+        dot: quiet ? dot + apart : dot,
+        top,
+        bottom,
+        lines: LINES.map((_, n) => (dx: number) => {
+          const next = ys[i + Math.sign(dx)];
+          return next ? ys[i][n] + ((next[n] - ys[i][n]) * Math.abs(dx)) / slot : null;
+        }),
+      },
+    );
+    // белая подложка: линия или сетка не перечёркивает число
+    middles.forEach((y, n) =>
+      doc
+        .save()
+        .fillOpacity(0.88)
+        .roundedRect(x - widths[n] / 2 - 1, y - sumSize * 0.44, widths[n] + 2, sumSize * 0.88, 1.5)
+        .fill(C.white)
+        .restore(),
+    );
+    LINES.forEach((s, n) => {
+      doc.save().circle(x, ys[i][n], dot).lineWidth(0.8).fillAndStroke(s.color, C.white).restore();
+    });
+    // 0,605 — середина цифр Inter от верха строки
+    items.forEach((o, n) =>
+      centered(o.text, x, middles[n] - sumSize * 0.605, sumSize, 'bold', o.color),
+    );
+
+    let y = bottom + 4;
+    for (const text of labels[i]) {
+      centered(text, x, y, labelSize, 'semibold', C.ink700);
+      y += lineH(labelSize);
+    }
+    if (i === running) centered(runningText, x, y, runningSize, 'regular', C.ink500);
+  });
+
+  if (note) l.text(note, M, bottom + below - 11, { size: 7.5, color: C.ink500 });
+  l.y = bottom + below;
 }
 
 function footers(doc: Doc, input: ReportInput): void {
@@ -630,7 +708,7 @@ function footers(doc: Doc, input: ReportInput): void {
   }
 }
 
-/** Готовый PDF: итоги за период на одной странице */
+/** Готовый PDF: итоги за период и график на одной странице */
 export function buildPdf(input: PdfInput): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const period = periodText(input);
@@ -661,7 +739,7 @@ export function buildPdf(input: PdfInput): Promise<Buffer> {
       header(l, input);
       cards(l, input);
       totalsTable(l, input);
-      revenueChart(l, input);
+      moneyChart(l, input);
       footers(doc, input);
       doc.end();
     } catch (e) {

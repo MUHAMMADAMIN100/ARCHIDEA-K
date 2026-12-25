@@ -36,7 +36,7 @@ const totals = (over: Partial<PeriodTotals> = {}): PeriodTotals => ({
 
 const metric = (label: string) => HOME_METRICS.find((m) => m.label === label)!;
 
-describe('график выручки', () => {
+describe('график: выручка, расходы, чистый доход', () => {
   /** Оплаченный заказ: сколько пришло и сколько начислено клинерам */
   const paid = (closedDay: string | null, price: number, staffPay = 0) =>
     order({ id: `${closedDay}-${price}`, closedDay, price, staffPay });
@@ -199,6 +199,7 @@ describe('график выручки', () => {
       const want = f.orders.reduce((a, o) => a + o.price, 0);
       expect(points.reduce((a, p) => a + p.revenue, 0)).toBe(want);
       expect(points.reduce((a, p) => a + p.net, 0)).toBe(want - 30 * days);
+      expect(points.reduce((a, p) => a + p.spent, 0)).toBe(30 * days);
     }
   });
 
@@ -213,6 +214,8 @@ describe('график выручки', () => {
       ],
     });
     expect(chartSeries(f).points.map((p) => p.net)).toEqual([0, 2000, 0, -900, 0]);
+    // линия расходов: и начисления клинерам, и вся книга; выручка − расходы = чистый доход
+    expect(chartSeries(f).points.map((p) => p.spent)).toEqual([0, 500, 0, 900, 0]);
     expect(dynamicsOf(f).reduce((a, r) => a + netOf(r), 0)).toBe(2500 - 330 - 70 - 1000);
   });
 

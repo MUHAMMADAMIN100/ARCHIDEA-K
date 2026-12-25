@@ -130,6 +130,23 @@ describe('PDF-отчёт — одна страница итогов', () => {
     expect(pages(pdf)).toBe(1);
   });
 
+  it('одна точка, одни расходы, расходов нет совсем — график рисуется, страница одна', async () => {
+    const day = '2026-11-10';
+    const cases: Partial<Facts>[] = [
+      // один день: линий нет, только точки
+      { from: day, to: day, today: day, orders: [order({ closedDay: day })] },
+      // выручки нет — чистый доход ниже нуля на всём графике
+      { from: '2026-11-01', to: '2026-11-30', entries: [expense({ day })] },
+      // выручка и чистый доход совпадают
+      { from: '2026-11-01', to: '2026-11-30', orders: [order({ closedDay: day, staffPay: 0 })] },
+    ];
+    for (const f of cases) {
+      const pdf = await buildPdf(input({ orders: [], entries: [], ...f }));
+      expectValidPdf(pdf);
+      expect(pages(pdf)).toBe(1);
+    }
+  });
+
   it('незаконченный период и сравнение с неполным прошлым', async () => {
     const pdf = await buildPdf(
       input(
